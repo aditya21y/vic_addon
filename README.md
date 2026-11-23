@@ -233,9 +233,11 @@ Total Additional Costs     = sum(Additional Costs)
 Additional Cost Percentage = Total Additional Costs / Total Buying Amount x 100
 
 per item:
-Distributed Cost Rate = Rate x Additional Cost Percentage x (1 + Additional Percentage)
-HPP Rate              = Rate + Distributed Cost Rate
-Selling Rate          = HPP Rate / (1 - Margin %)
+Distributed Cost Amount = Amount / Total Buying Amount x Total Additional Costs x (1 + Additional Percentage)
+Distributed Cost Rate   = Distributed Cost Amount / Qty
+HPP Rate                = Rate + Distributed Cost Rate
+HPP Amount              = Amount + Distributed Cost Amount
+Selling Rate            = HPP Rate / (1 - Margin %)
 Profit Amount         = Selling Amount - HPP Amount
 Profit %              = Profit Amount / HPP Amount x 100
 
@@ -269,9 +271,14 @@ lama ngukur rencana, yang **vs Quotation** ngukur kenyataan. Basis persentasenya
 HPP Amount, jadi dua angkanya bisa langsung dibandingin — misalnya harga nego dipotong 10%:
 profit rencana 25% jadi kenyataan 12,5%.
 
-Additional cost dibagi proporsional lewat rate tiap item, jadi total distributed cost =
-`Total Additional Costs x (1 + Additional Percentage)`. **Additional Percentage** itu buffer
-manual di atas distribusi additional cost (alasannya ditulis di field Remarks).
+Additional cost dibagi proporsional lewat Amount tiap item, jadi total distributed cost (= **Ongkir**
+di print Costing (Import)) = `Total Additional Costs x (1 + Additional Percentage)` **persis**. Rasio
+pembaginya gak dibulatin — Additional Cost Percentage yang tampil (3 desimal) cuma info — dan sisa
+pembulatan per baris ditaruh di baris terakhir yang Amount-nya bukan 0. Dulu dihitung dari Additional
+Cost Percentage yang udah dibulatin, jadi Ongkir meleset receh (mis. CST-2611-00001: input 4.000 +
+markup 2% → 4.079,96, sekarang 4.080,00). Costing lama ikut bener begitu disimpan ulang.
+**Additional Percentage** itu buffer manual di atas distribusi additional cost (alasannya ditulis di
+field Remarks) — makanya Ongkir lebih gede dari yang diinput di Additional Costs kalau field ini diisi.
 
 Contoh (persis kayak sheet 5a — Additional Costs: Freight 3.000 + Selling 2.000 + Komisi 1.000,
 Additional Percentage 5%):

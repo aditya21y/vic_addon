@@ -203,9 +203,27 @@ function calculate(frm) {
 		)
 		: 0;
 
-	// additional cost yang dibebankan ke tiap rupiah harga beli
-	const cost_factor =
-		(additional_cost_percentage / 100) * (1 + flt(frm.doc.additional_percentage) / 100);
+	// Biaya tambahan x (1 + Additional Percentage) dibagi ke baris sebanding Amount, pakai rasio yang
+	// gak dibulatin; sisa recehnya ke baris terakhir yang Amount-nya bukan 0 - sama kayak
+	// `distribute_additional_costs` di server, jadi Ongkir = target persis.
+	const target = flt(
+		total_additional_costs * (1 + flt(frm.doc.additional_percentage) / 100),
+		precision("total_distributed_cost_amount")
+	);
+	const rows_with_amount = items.filter((item) => flt(item.amount));
+	const last_row = rows_with_amount.length && total_buying_amount ? rows_with_amount[rows_with_amount.length - 1] : null;
+	let allocated = 0;
+	items.forEach((item) => {
+		let amount = 0;
+		if (flt(item.amount) && total_buying_amount) {
+			amount = item === last_row ? target - allocated : (flt(item.amount) * target) / total_buying_amount;
+		}
+		item.distributed_cost_amount = flt(amount, precision("distributed_cost_amount", item));
+		allocated += item.distributed_cost_amount;
+		item.distributed_cost_rate = flt(item.qty)
+			? flt(item.distributed_cost_amount / flt(item.qty), precision("distributed_cost_rate", item))
+			: 0;
+	});
 
 	const totals = {
 		total_distributed_cost_amount: 0,
@@ -216,20 +234,15 @@ function calculate(frm) {
 	};
 
 	items.forEach((item) => {
-		item.distributed_cost_rate = flt(
-			flt(item.rate) * cost_factor,
-			precision("distributed_cost_rate", item)
-		);
-		item.distributed_cost_amount = flt(
-			flt(item.distributed_cost_rate) * flt(item.qty),
-			precision("distributed_cost_amount", item)
-		);
-
 		item.hpp_rate = flt(
 			flt(item.rate) + flt(item.distributed_cost_rate),
 			precision("hpp_rate", item)
 		);
-		item.hpp_amount = flt(flt(item.hpp_rate) * flt(item.qty), precision("hpp_amount", item));
+		// Amount + biaya tambahan baris itu, biar Total HPP = Total Buying + Ongkir pas
+		item.hpp_amount = flt(
+			flt(item.amount) + flt(item.distributed_cost_amount),
+			precision("hpp_amount", item)
+		);
 
 		const margin = flt(item.margin_percentage);
 		item.selling_rate =

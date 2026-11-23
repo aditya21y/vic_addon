@@ -9,13 +9,16 @@ tentuin harga jual dari margin. Rumusnya ngikut sheet "5a. COSTING" di source of
 	Additional Cost Percentage = Total Additional Costs / Total Buying Amount x 100
 
 	per item:
-	Distributed Cost Rate = Rate x Additional Cost Percentage x (1 + Additional Percentage)
-	HPP Rate              = Rate + Distributed Cost Rate
-	Selling Rate          = HPP Rate / (1 - Margin %)
-	Profit Amount         = Selling Amount - HPP Amount
+	Distributed Cost Amount = Amount / Total Buying Amount x Total Additional Costs x (1 + Additional Percentage)
+	Distributed Cost Rate   = Distributed Cost Amount / Qty
+	HPP Rate                = Rate + Distributed Cost Rate
+	HPP Amount              = Amount + Distributed Cost Amount
+	Selling Rate            = HPP Rate / (1 - Margin %)
+	Profit Amount           = Selling Amount - HPP Amount
 
-Additional cost dibagi proporsional lewat rate tiap item, jadi total distributed cost
-= Total Additional Costs x (1 + Additional Percentage).
+Additional cost dibagi proporsional lewat Amount tiap item pakai rasio yang gak dibulatin, dan sisa
+pembulatan ditaruh di baris terakhir - jadi total distributed cost (Ongkir di print) = Total
+Additional Costs x (1 + Additional Percentage) persis (lihat `distribute_additional_costs`).
 
 Discount (% atau nominal) itu simulasi diskon ke customer atas Total Quotation Amount:
 
@@ -157,24 +160,17 @@ class Costing(Document):
 		)
 
 	def calculate_items(self):
-		# additional cost yang dibebankan ke tiap rupiah harga beli
-		cost_factor = (
-			flt(self.additional_cost_percentage) / 100 * (1 + flt(self.additional_percentage) / 100)
-		)
+		self.distribute_additional_costs()
 
 		for item in self.items:
-			item.distributed_cost_rate = flt(
-				flt(item.rate) * cost_factor, item.precision("distributed_cost_rate")
-			)
-			item.distributed_cost_amount = flt(
-				flt(item.distributed_cost_rate) * flt(item.qty),
-				item.precision("distributed_cost_amount"),
-			)
-
 			item.hpp_rate = flt(
 				flt(item.rate) + flt(item.distributed_cost_rate), item.precision("hpp_rate")
 			)
-			item.hpp_amount = flt(flt(item.hpp_rate) * flt(item.qty), item.precision("hpp_amount"))
+			# Amount + biaya tambahan baris itu (bukan HPP Rate x Qty), biar Total HPP = Total Buying
+			# + Ongkir pas, gak kegeser pembulatan rate
+			item.hpp_amount = flt(
+				flt(item.amount) + flt(item.distributed_cost_amount), item.precision("hpp_amount")
+			)
 
 			item.selling_rate = flt(
 				flt(item.hpp_rate) / (1 - flt(item.margin_percentage) / 100),
@@ -204,6 +200,39 @@ class Costing(Document):
 			item.profit_percentage = (
 				flt(item.profit_amount / item.hpp_amount * 100, item.precision("profit_percentage"))
 				if item.hpp_amount
+				else 0
+			)
+
+	def distribute_additional_costs(self):
+		"""Bagi Total Additional Costs x (1 + Additional Percentage) ke baris item, sebanding Amount.
+
+		Rasionya gak dibulatin (Additional Cost Percentage yang tampil itu dibulatin 3 desimal - kalau
+		itu yang dipakai, totalnya meleset receh). Sisa pembulatan per baris ditaruh di baris terakhir
+		yang Amount-nya bukan 0, jadi Total Distributed Cost (Ongkir di print) = target persis.
+		Distributed Cost Rate = Distributed Cost Amount / Qty, cuma buat tampilan & HPP Rate.
+		"""
+		precision = self.precision("total_distributed_cost_amount")
+		target = flt(
+			flt(self.total_additional_costs) * (1 + flt(self.additional_percentage) / 100), precision
+		)
+		total_buying = flt(self.total_buying_amount)
+		rows = [item for item in self.items if flt(item.amount)]
+		last = rows[-1] if rows and total_buying else None
+
+		allocated = 0
+		for item in self.items:
+			if not (flt(item.amount) and total_buying):
+				amount = 0
+			elif item is last:
+				amount = target - allocated
+			else:
+				amount = flt(item.amount) * target / total_buying
+
+			item.distributed_cost_amount = flt(amount, item.precision("distributed_cost_amount"))
+			allocated += item.distributed_cost_amount
+			item.distributed_cost_rate = (
+				flt(item.distributed_cost_amount / flt(item.qty), item.precision("distributed_cost_rate"))
+				if flt(item.qty)
 				else 0
 			)
 
