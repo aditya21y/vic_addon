@@ -801,6 +801,21 @@ Tombol **Reklas PPN Tertunda** cuma muncul di invoice submitted yang dicentang P
 **Not Reclassed** — berlaku di semua Purchase Invoice, termasuk Invoice DP. Invoice lama diisi statusnya
 lewat patch `set_ppn_tertunda_status`.
 
+**Reklas banyak invoice sekaligus (list view).** Di list view Purchase Invoice, centang invoice-nya →
+**Actions → Reklas PPN Tertunda** → dialog isi **Posting Date** (biasanya tanggal faktur pajak diterima,
+default hari ini) + **Submit Journal Entries** (default nyala). Hasilnya:
+
+- **Satu Journal Entry per invoice** (Dr PPN Masukan / Cr PPN Masukan Tertunda), jadi link, status, dan
+  pengaman cancel-nya tetap per invoice. Draft reklas yang udah ada dipakai ulang (tanggalnya diganti).
+- Yang **dilewatin** (dan dilaporin alasannya): belum submit / gak dicentang PPN Tertunda, udah
+  **Reclassed**, atau invoice DP yang udah **Reversed**.
+- **Invoice DP yang masih Not Reclassed boleh ikut** — nanti waktu invoice progress/final-nya submit,
+  Reverse Journal-nya ngebalik dari PPN Masukan (bukan dari akun tertunda yang udah kosong).
+- Satu invoice gagal gak ngebatalin yang lain (savepoint per invoice); di akhir muncul ringkasan
+  invoice → Journal Entry plus daftar yang dilewatin.
+
+Implementasi: `bulk_reclass` di `vic/ppn_tertunda.py`, aksi list view di `public/js/purchase_invoice_list.js`.
+
 Implementasi: `vic_addon/vic/ppn_tertunda.py` + `vic_addon/public/js/purchase_invoice.js`.
 
 #### Vendor Deposit (uang jaminan ke supplier lewat PO)

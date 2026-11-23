@@ -127,17 +127,27 @@ def make_reclass_entry(purchase_invoice):
 	doc.check_permission("read")
 	frappe.has_permission("Journal Entry", "create", throw=True)
 
-	if doc.docstatus != 1 or not doc.get("custom_ppn_tertunda"):
-		frappe.throw(
-			_("Only a submitted Purchase Invoice with PPN Tertunda checked can be reclassified."),
-			title=_("Cannot Reclassify"),
-		)
-
 	existing = frappe.db.get_value(
 		"Journal Entry", {INVOICE_LINK_FIELD: doc.name, "docstatus": ["<", 2]}, "name"
 	)
 	if existing:
 		return {"journal_entry": existing, "existing": 1}
+
+	entry = build_reclass_entry(doc)
+	entry.insert()
+
+	return {"journal_entry": entry.name, "existing": 0}
+
+
+def build_reclass_entry(doc, posting_date=None):
+	"""Journal Entry reklas (belum disimpan) buat satu Purchase Invoice. Nolak (throw) kalau invoice-nya
+	gak bisa direklas: belum submit / gak dicentang PPN Tertunda, invoice DP yang udah dibalik, akun
+	Company belum di-set, atau gak ada PPN tertunda-nya."""
+	if doc.docstatus != 1 or not doc.get("custom_ppn_tertunda"):
+		frappe.throw(
+			_("Only a submitted Purchase Invoice with PPN Tertunda checked can be reclassified."),
+			title=_("Cannot Reclassify"),
+		)
 
 	# invoice DP yang udah dibalik di invoice final: PPN tertunda-nya ikut kebalik (akun tertunda udah
 	# dikredit lewat Reverse Journal), jadi gak ada lagi yang bisa direklas
@@ -172,7 +182,7 @@ def make_reclass_entry(purchase_invoice):
 	entry = frappe.new_doc("Journal Entry")
 	entry.voucher_type = "Journal Entry"
 	entry.company = doc.company
-	entry.posting_date = nowdate()
+	entry.posting_date = posting_date or nowdate()
 	entry.set(INVOICE_LINK_FIELD, doc.name)
 	entry.user_remark = _("Reklas PPN Masukan Tertunda ke PPN Masukan atas {0} ({1})").format(
 		doc.name, doc.get("bill_no") or doc.supplier_name or doc.supplier
@@ -191,9 +201,58 @@ def make_reclass_entry(purchase_invoice):
 			{"account": credit_account, "credit_in_account_currency": abs(amount), "cost_center": cost_center},
 		)
 
-	entry.insert()
+	return entry
 
-	return {"journal_entry": entry.name, "existing": 0}
+
+@frappe.whitelist()
+def bulk_reclass(invoices, posting_date=None, submit=1):
+	"""Aksi list view Purchase Invoice: reklas PPN tertunda banyak invoice sekaligus.
+
+	Satu Journal Entry per invoice (link, status, & pengaman cancel-nya tetap per invoice). Draft reklas
+	yang udah ada dipakai ulang (tanggalnya diganti), gak dibikin dobel. Invoice yang gak eligible
+	dilewatin + alasannya dilaporin; satu invoice gagal gak ngebatalin yang lain (savepoint).
+	"""
+	invoices = frappe.parse_json(invoices) if isinstance(invoices, str) else invoices
+	submit = frappe.utils.cint(submit)
+	frappe.has_permission("Journal Entry", "create", throw=True)
+	if submit:
+		frappe.has_permission("Journal Entry", "submit", throw=True)
+
+	done, skipped = [], []
+	for name in invoices or []:
+		doc = frappe.get_doc("Purchase Invoice", name)
+		if not doc.has_permission("read"):
+			skipped.append({"invoice": name, "reason": _("No permission")})
+			continue
+		if doc.docstatus != 1 or not doc.get("custom_ppn_tertunda"):
+			skipped.append({"invoice": name, "reason": _("Not submitted or PPN Tertunda not checked")})
+			continue
+		status = get_status(name)
+		if status != NOT_RECLASSED:
+			skipped.append({"invoice": name, "reason": _("Already {0}").format(_(status))})
+			continue
+
+		savepoint = "ppn_reclass_" + frappe.scrub(name).replace("-", "_")
+		frappe.db.savepoint(savepoint)
+		try:
+			draft = frappe.db.get_value("Journal Entry", {INVOICE_LINK_FIELD: name, "docstatus": 0}, "name")
+			if draft:
+				entry = frappe.get_doc("Journal Entry", draft)
+				if posting_date:
+					entry.posting_date = posting_date
+				entry.save()
+			else:
+				entry = build_reclass_entry(doc, posting_date)
+				entry.insert()
+			if submit:
+				entry.submit()
+			done.append({"invoice": name, "journal_entry": entry.name, "submitted": submit})
+		except Exception as e:
+			frappe.db.rollback(save_point=savepoint)
+			frappe.clear_last_message()
+			skipped.append({"invoice": name, "reason": frappe.utils.strip_html(str(e))[:200]})
+
+	return {"done": done, "skipped": skipped}
 
 
 def get_status(invoice):

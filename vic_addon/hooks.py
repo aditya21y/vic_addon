@@ -122,6 +122,8 @@ doctype_js["Purchase Invoice"].append("public/js/purchase_invoice.js")
 doctype_js.setdefault("Purchase Receipt", []).append("public/js/purchase_receipt.js")
 # doctype_js = {"doctype" : "public/js/doctype.js"}
 # doctype_list_js = {"doctype" : "public/js/doctype_list.js"}
+# list view Purchase Invoice: aksi bulk Reklas PPN Tertunda (lihat vic/ppn_tertunda.py)
+doctype_list_js = {"Purchase Invoice": "public/js/purchase_invoice_list.js"}
 # doctype_tree_js = {"doctype" : "public/js/doctype_tree.js"}
 # doctype_calendar_js = {"doctype" : "public/js/doctype_calendar.js"}
 
