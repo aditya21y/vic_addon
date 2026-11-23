@@ -1,4 +1,5 @@
-"""Retensi di Sales Invoice: ditahan otomatis di invoice progress, ditagih balik di invoice retensi.
+"""Retensi di Sales Invoice & Purchase Invoice: ditahan otomatis di invoice progress, ditagih balik di
+invoice retensi.
 
 Retensi = sisa bayar yang ditahan customer padahal barang udah dikirim penuh (mis. termin SO
 "dp 20%, 75% progress, 5% retensi"). Alurnya, bareng skema DP Item (`dp_item_invoice.py`):
@@ -12,11 +13,15 @@ Retensi = sisa bayar yang ditahan customer padahal barang udah dikirim penuh (mi
 Baris RETENSI pakai akun neraca **Piutang Retensi** (bukan Penjualan): penjualan tetap diakui penuh
 waktu barang dikirim, PPN & faktur ngikut tagihan, dan sisa retensi = saldo akun itu.
 
+Pembelian sama persis, arahnya kebalik: retensi yang kita tahan ke supplier pakai akun **Hutang
+Retensi** (kewajiban), dari termin retensi di Payment Schedule PO. Invoice retensinya dibikin dari
+tombol Create > Retention Invoice di Purchase Order.
+
 Persen retensi diambil dari baris Payment Schedule SO yang termin-nya retensi: Payment Term-nya
 dicentang *Is Retention*, atau namanya/deskripsinya mengandung "retensi"/"retention".
 
-ERPNext nolak rate minus kecuali *Selling Settings > Allow Negative rates for Items* nyala (setelan
-global, gak bisa per baris). Karena itu di sini ada penjaga sendiri: yang boleh minus cuma baris
+ERPNext nolak rate minus kecuali *Allow Negative rates for Items* nyala di Selling Settings (SI) /
+Buying Settings (PI) - setelan global, gak bisa per baris. Karena itu di sini ada penjaga sendiri: yang boleh minus cuma baris
 RETENSI di invoice progress.
 """
 
@@ -28,6 +33,27 @@ from vic_addon.vic.dp_item_invoice import TOLERANCE, get_link, get_term_row, val
 
 RETENTION_WORDS = ("retensi", "retention")
 
+# invoice doctype -> sisi-nya
+SIDES = {
+	"Sales Invoice": frappe._dict(
+		order_doctype="Sales Order",
+		order_field="sales_order",
+		party_field="customer",
+		item_account="income_account",
+		account_field="custom_retention_account",
+		account_label="Piutang Retensi",
+	),
+	"Purchase Invoice": frappe._dict(
+		order_doctype="Purchase Order",
+		order_field="purchase_order",
+		party_field="supplier",
+		item_account="expense_account",
+		account_field="custom_purchase_retention_account",
+		account_label="Hutang Retensi",
+	),
+}
+INVOICE_OF_ORDER = {side.order_doctype: doctype for doctype, side in SIDES.items()}
+
 
 # ---------------------------------------------------------------------------------------------
 # Hook
@@ -35,7 +61,7 @@ RETENTION_WORDS = ("retensi", "retention")
 
 
 def set_retention(doc, method=None):
-	"""Hook `before_validate` Sales Invoice: susun baris RETENSI buat invoice progress / retensi."""
+	"""Hook `before_validate` SI/PI: susun baris RETENSI buat invoice progress / retensi."""
 	if doc.docstatus != 0:
 		return
 
@@ -50,11 +76,11 @@ def set_retention(doc, method=None):
 
 
 def validate_negative_rates(doc, method=None):
-	"""Hook `validate` Sales Invoice: rate minus cuma boleh di baris RETENSI invoice progress."""
+	"""Hook `validate` SI/PI: rate minus cuma boleh di baris RETENSI invoice progress."""
 	if doc.get("is_return"):
 		return
 
-	item = get_settings(doc.company, throw=False).item
+	item = get_settings(doc.company, doc.doctype, throw=False).item
 	for row in doc.get("items") or []:
 		if flt(row.rate) >= 0:
 			continue
@@ -72,17 +98,18 @@ def block_cancel_of_billed_retention(doc, method=None):
 	if not (doc.get("custom_is_progress") and doc.get("custom_dp_order")):
 		return
 
-	settings = get_settings(doc.company, throw=False)
+	settings = get_settings(doc.company, doc.doctype, throw=False)
 	if not settings.item:
 		return
 
+	order = doc.custom_dp_order
 	withheld_here = -sum(flt(row.amount) for row in doc.items if row.item_code == settings.item)
-	remaining = get_withheld(doc.custom_dp_order, settings.item) - get_billed(doc.custom_dp_order, settings.item)
+	remaining = get_withheld(order, settings.item, doc.doctype) - get_billed(order, settings.item, doctype=doc.doctype)
 	if withheld_here > remaining + TOLERANCE:
 		frappe.throw(
 			_("The retention of {0} is already billed in {1}. Cancel the retention invoice first.").format(
-				doc.custom_dp_order,
-				", ".join(get_link("Sales Invoice", name) for name in get_retention_invoices(doc.custom_dp_order)),
+				order,
+				", ".join(get_link(doc.doctype, name) for name in get_retention_invoices(order, doc.doctype)),
 			),
 			title=_("Retention Already Billed"),
 		)
@@ -94,13 +121,18 @@ def block_cancel_of_billed_retention(doc, method=None):
 
 
 def set_progress_invoice(doc):
-	settings = get_settings(doc.company)
+	side = SIDES[doc.doctype]
+	settings = get_settings(doc.company, doc.doctype)
 
-	orders = {row.sales_order for row in doc.items if row.get("sales_order") and row.item_code != settings.item}
+	orders = {
+		row.get(side.order_field)
+		for row in doc.items
+		if row.get(side.order_field) and row.item_code != settings.item
+	}
 	if len(orders) != 1:
-		frappe.throw(_("A Progress Invoice must bill items from exactly one Sales Order."))
+		frappe.throw(_("A Progress Invoice must bill items from exactly one {0}.").format(_(side.order_doctype)))
 
-	order = frappe.get_doc("Sales Order", orders.pop())
+	order = frappe.get_doc(side.order_doctype, orders.pop())
 	doc.custom_dp_order = order.name
 
 	# termin yang ditagih: wajib baris schedule SO yang bukan termin retensi
@@ -113,7 +145,7 @@ def set_progress_invoice(doc):
 	rows = [row for row in doc.items if row.item_code != settings.item]
 	percent = get_retention_percent(order)
 	# qty x rate, bukan `amount`: di before_validate kolom amount belum dihitung ulang kalau qty diubah
-	base = sum(flt(row.qty) * flt(row.rate) for row in rows if row.get("sales_order") == order.name)
+	base = sum(flt(row.qty) * flt(row.rate) for row in rows if row.get(side.order_field) == order.name)
 	amount = flt(base * percent / 100, doc.precision("net_total"))
 
 	doc.set("items", rows)
@@ -135,16 +167,20 @@ def set_progress_invoice(doc):
 
 
 def set_retention_invoice(doc):
-	settings = get_settings(doc.company)
+	side = SIDES[doc.doctype]
+	settings = get_settings(doc.company, doc.doctype)
 
 	if not doc.get("custom_dp_order"):
-		frappe.throw(_("Select the Sales Order whose retention is billed."))
+		frappe.throw(_("Select the {0} whose retention is billed.").format(_(side.order_doctype)))
 
-	order = frappe.get_doc("Sales Order", doc.custom_dp_order)
-	if order.docstatus != 1 or order.customer != doc.customer or order.company != doc.company:
-		frappe.throw(_("{0} must be a submitted Sales Order of {1}.").format(order.name, doc.customer))
+	order = frappe.get_doc(side.order_doctype, doc.custom_dp_order)
+	party = doc.get(side.party_field)
+	if order.docstatus != 1 or order.get(side.party_field) != party or order.company != doc.company:
+		frappe.throw(_("{0} must be a submitted {1} of {2}.").format(order.name, _(side.order_doctype), party))
 
-	remaining = get_withheld(order.name, settings.item) - get_billed(order.name, settings.item, exclude=doc.name)
+	remaining = get_withheld(order.name, settings.item, doc.doctype) - get_billed(
+		order.name, settings.item, exclude=doc.name, doctype=doc.doctype
+	)
 	remaining = flt(remaining, doc.precision("net_total"))
 	if remaining <= TOLERANCE:
 		frappe.throw(
@@ -154,19 +190,17 @@ def set_retention_invoice(doc):
 	doc.set("items", [])
 	append_retention_row(doc, settings, remaining, get_retention_percent(order), order.name, link_order=True)
 
-	# pajaknya ngikut SO kalau invoice-nya belum punya
+	# pajaknya ngikut order kalau invoice-nya belum punya (baris pajak pembelian juga bawa
+	# Add/Deduct & kategori-nya)
 	if not doc.get("taxes") and order.get("taxes"):
 		doc.taxes_and_charges = order.taxes_and_charges
+		fields = ["charge_type", "account_head", "description", "rate", "cost_center", "included_in_print_rate"]
+		if doc.doctype == "Purchase Invoice":
+			fields += ["category", "add_deduct_tax"]
 		for tax in order.taxes:
 			if tax.charge_type == "Actual":
 				continue
-			doc.append(
-				"taxes",
-				{
-					field: tax.get(field)
-					for field in ("charge_type", "account_head", "description", "rate", "cost_center", "included_in_print_rate")
-				},
-			)
+			doc.append("taxes", {field: tax.get(field) for field in fields})
 
 	doc.payment_terms_template = None
 	doc.set("payment_schedule", [])
@@ -199,7 +233,7 @@ def set_retention_invoice(doc):
 
 def warn_unreversed_dp(doc, order):
 	"""Invoice retensi biasanya tagihan terakhir order-nya: kalau masih ada DP yang belum dibalik,
-	kasih tau - DP itu masih nyangkut di akun uang muka dan customer bakal kelebihan bayar."""
+	kasih tau - DP itu masih nyangkut di akun uang muka dan tagihannya bakal kebayar dobel."""
 	from vic_addon.vic.dp_item_invoice import get_allocated_elsewhere, get_dp_invoices
 
 	available = sum(
@@ -209,7 +243,7 @@ def warn_unreversed_dp(doc, order):
 	left = flt(available - sum(flt(row.allocated_amount) for row in doc.get("custom_dp_allocations") or []), 2)
 	if left > TOLERANCE:
 		frappe.msgprint(
-			_("DP of {0} still has {1} (DPP) not reversed after this invoice. Reverse it in a progress invoice, otherwise the customer pays it twice.").format(
+			_("DP of {0} still has {1} (DPP) not reversed after this invoice. Reverse it in a progress invoice, otherwise it is paid twice.").format(
 				order, frappe.format(left, {"fieldtype": "Currency", "options": doc.currency})
 			),
 			title=_("DP Not Fully Reversed"),
@@ -223,6 +257,7 @@ def warn_unreversed_dp(doc, order):
 
 
 def append_retention_row(doc, settings, amount, percent, order, link_order=False):
+	side = SIDES[doc.doctype]
 	item = frappe.get_cached_doc("Item", settings.item)
 	doc.append(
 		"items",
@@ -238,32 +273,33 @@ def append_retention_row(doc, settings, amount, percent, order, link_order=False
 			"discount_percentage": 0,
 			"discount_amount": 0,
 			"rate": amount,
-			"income_account": settings.account,
+			side.item_account: settings.account,
 			"cost_center": doc.get("cost_center") or frappe.get_cached_value("Company", doc.company, "cost_center"),
 			# invoice retensi: biar muncul di tab Connections SO-nya (cuma link, so_detail tetap kosong).
 			# Baris RETENSI minus di invoice progress gak di-link - invoice-nya udah nempel lewat baris
 			# barangnya, dan DPP baris yang nempel SO dipakai ngitung porsi DP yang dibalik.
 			# SO Closed / On Hold gak di-link: ERPNext nolak invoice yang barisnya nunjuk SO begitu,
 			# padahal retensi bisa aja ditagih jauh sesudah SO-nya ditutup.
-			"sales_order": order if link_order and is_linkable_order(order) else None,
+			side.order_field: order if link_order and is_linkable_order(order, side.order_doctype) else None,
 		},
 	)
 
 
-def is_linkable_order(order):
-	return frappe.db.get_value("Sales Order", order, "status") not in ("Closed", "On Hold")
+def is_linkable_order(order, order_doctype="Sales Order"):
+	return frappe.db.get_value(order_doctype, order, "status") not in ("Closed", "On Hold")
 
 
-def get_settings(company, throw=True):
+def get_settings(company, doctype="Sales Invoice", throw=True):
+	side = SIDES[doctype]
 	values = frappe.get_cached_value(
-		"Company", company, ["custom_retention_item", "custom_retention_account"], as_dict=True
+		"Company", company, ["custom_retention_item", side.account_field], as_dict=True
 	) or frappe._dict()
-	settings = frappe._dict(item=values.custom_retention_item, account=values.custom_retention_account)
+	settings = frappe._dict(item=values.custom_retention_item, account=values.get(side.account_field))
 
 	if throw and not (settings.item and settings.account):
 		frappe.throw(
-			_("Set the Retention Item and the Piutang Retensi account in Company {0} first.").format(
-				frappe.bold(company)
+			_("Set the Retention Item and the {0} account in Company {1} first.").format(
+				side.account_label, frappe.bold(company)
 			),
 			title=_("Retention Not Set Up"),
 		)
@@ -281,19 +317,19 @@ def get_retention_percent(order):
 	return sum(flt(row.invoice_portion) for row in order.get("payment_schedule") or [] if is_retention_term(row))
 
 
-def get_withheld(order, item):
+def get_withheld(order, item, doctype="Sales Invoice"):
 	"""Retensi yang ditahan di invoice progress submitted order ini (angka positif)."""
-	return -flt(_sum_retention_rows(order, item, "custom_is_progress"))
+	return -flt(_sum_retention_rows(order, item, "custom_is_progress", doctype=doctype))
 
 
-def get_billed(order, item, exclude=None):
+def get_billed(order, item, exclude=None, doctype="Sales Invoice"):
 	"""Retensi yang udah ditagih di invoice retensi submitted order ini."""
-	return flt(_sum_retention_rows(order, item, "custom_is_retention", exclude))
+	return flt(_sum_retention_rows(order, item, "custom_is_retention", exclude, doctype))
 
 
-def _sum_retention_rows(order, item, flag, exclude=None):
-	row = frappe.qb.DocType("Sales Invoice Item")
-	invoice = frappe.qb.DocType("Sales Invoice")
+def _sum_retention_rows(order, item, flag, exclude=None, doctype="Sales Invoice"):
+	row = frappe.qb.DocType(f"{doctype} Item")
+	invoice = frappe.qb.DocType(doctype)
 	query = (
 		frappe.qb.from_(row)
 		.inner_join(invoice)
@@ -312,26 +348,28 @@ def _sum_retention_rows(order, item, flag, exclude=None):
 	return flt(result[0][0]) if result else 0
 
 
-def get_retention_invoices(order):
+def get_retention_invoices(order, doctype="Sales Invoice"):
 	return frappe.get_all(
-		"Sales Invoice",
+		doctype,
 		filters={"custom_is_retention": 1, "custom_dp_order": order, "docstatus": 1},
 		pluck="name",
 	)
 
 
 @frappe.whitelist()
-def get_progress_terms(order, invoice=None):
-	"""Pilihan Progress Term buat form: baris schedule SO selain termin retensi dan selain termin
+def get_progress_terms(order, invoice=None, order_doctype="Sales Order"):
+	"""Pilihan Progress Term buat form: baris schedule order selain termin retensi dan selain termin
 	yang udah ditagih invoice DP."""
-	order_doc = frappe.get_doc("Sales Order", order)
+	if order_doctype not in INVOICE_OF_ORDER:
+		frappe.throw(_("Invalid order type."))
+	order_doc = frappe.get_doc(order_doctype, order)
 	order_doc.check_permission("read")
 
 	from vic_addon.vic.dp_item_invoice import get_term_label, get_used_terms
 
 	dp_terms = {
 		idx
-		for idx, rows in get_used_terms(order, exclude=invoice).items()
+		for idx, rows in get_used_terms(order, exclude=invoice, doctype=INVOICE_OF_ORDER[order_doctype]).items()
 		if any(row.kind == "dp" for row in rows)
 	}
 
@@ -352,36 +390,54 @@ def get_progress_terms(order, invoice=None):
 
 
 @frappe.whitelist()
-def get_unbilled_retention(sales_order):
+def get_unbilled_retention(sales_order=None, purchase_order=None):
 	"""Retensi order ini yang udah ditahan di invoice progress tapi belum ditagih."""
-	order = frappe.get_doc("Sales Order", sales_order)
+	order_doctype, name = ("Purchase Order", purchase_order) if purchase_order else ("Sales Order", sales_order)
+	doctype = INVOICE_OF_ORDER[order_doctype]
+	order = frappe.get_doc(order_doctype, name)
 	order.check_permission("read")
 
-	settings = get_settings(order.company, throw=False)
+	settings = get_settings(order.company, doctype, throw=False)
 	if not settings.item:
 		return 0
-	return flt(get_withheld(order.name, settings.item) - get_billed(order.name, settings.item), 2)
+	return flt(
+		get_withheld(order.name, settings.item, doctype) - get_billed(order.name, settings.item, doctype=doctype), 2
+	)
 
 
 @frappe.whitelist()
 def make_retention_invoice(source_name):
-	order = frappe.get_doc("Sales Order", source_name)
+	"""Tombol Create > Retention Invoice di Sales Order."""
+	return build_retention_invoice("Sales Order", source_name)
+
+
+@frappe.whitelist()
+def make_purchase_retention_invoice(source_name):
+	"""Tombol Create > Retention Invoice di Purchase Order."""
+	return build_retention_invoice("Purchase Order", source_name)
+
+
+def build_retention_invoice(order_doctype, source_name):
+	doctype = INVOICE_OF_ORDER[order_doctype]
+	side = SIDES[doctype]
+	order = frappe.get_doc(order_doctype, source_name)
 	order.check_permission("read")
 
-	doc = frappe.new_doc("Sales Invoice")
+	doc = frappe.new_doc(doctype)
 	doc.update(
 		{
-			"customer": order.customer,
+			side.party_field: order.get(side.party_field),
 			"company": order.company,
 			"currency": order.currency,
 			"conversion_rate": order.conversion_rate,
-			"selling_price_list": order.selling_price_list,
 			"project": order.get("project"),
 			"cost_center": order.get("cost_center"),
 			"custom_is_retention": 1,
 			"custom_dp_order": order.name,
 		}
 	)
+	price_list = "selling_price_list" if doctype == "Sales Invoice" else "buying_price_list"
+	doc.set(price_list, order.get(price_list))
 	doc.run_method("set_missing_values")
 	set_retention_invoice(doc)
 	doc.run_method("calculate_taxes_and_totals")

@@ -13,8 +13,9 @@ Gantiin alur DP lama (Advance Invoice / Payment Request). Contoh order DPP 1.000
 	                  progress, jadi tagihannya tinggal 440)
 	5. PE             Dr Bank 440 / Cr Piutang 440                        (bawaan ERPNext)
 
-Cuma sisi penjualan. Sisi pembelian dulu ikut skema ini, sekarang dicabut - DP ke supplier cukup
-advance payment (Payment Entry) di Purchase Order, dialokasiin di Purchase Invoice lewat Advances.
+Sisi pembelian sama persis, arahnya kebalik (Uang Muka Pembelian = aset, PPN Masukan): invoice DP
+Purchase Invoice dari PO, dibalik di invoice final pembelian. Advance Invoice (Payment Request) di
+PO udah gak dipakai - tombolnya disembunyiin.
 
 DP yang dibalik ditarik ke tabel **DP Allocations** di invoice progress (tombol *Get DP
 Invoices*, mirip *Get Advances*): DP Invoice dari order yang sama, party & company sama. Default
@@ -44,7 +45,19 @@ SIDES = {
 		item_account="income_account",
 		company_account="custom_sales_dp_account",
 	),
+	"Purchase Invoice": frappe._dict(
+		order_doctype="Purchase Order",
+		order_field="purchase_order",
+		party_type="Supplier",
+		party_field="supplier",
+		party_account="credit_to",
+		item_account="expense_account",
+		company_account="custom_purchase_dp_account",
+	),
 }
+
+# order -> invoice-nya
+INVOICE_OF_ORDER = {side.order_doctype: doctype for doctype, side in SIDES.items()}
 
 TOLERANCE = 0.005
 
@@ -186,7 +199,7 @@ def validate_term_not_used(doc, order, term, allow_progress=False):
 	enggak. `allow_progress`: invoice progress boleh pakai termin yang sama dengan invoice progress
 	lain (barang dikirim bertahap, tiap pengiriman ditagih pakai termin progress yang sama).
 	"""
-	used = get_used_terms(order.name, exclude=doc.name).get(term.idx) or []
+	used = get_used_terms(order.name, exclude=doc.name, doctype=doc.doctype).get(term.idx) or []
 	if allow_progress:
 		used = [row for row in used if row.kind != "progress"]
 	if not used:
@@ -197,29 +210,41 @@ def validate_term_not_used(doc, order, term, allow_progress=False):
 		_("Term {0} of {1} is already billed in {2} ({3}). Pick another term.").format(
 			frappe.bold(get_term_label(term)),
 			order.name,
-			get_link("Sales Invoice", first.invoice),
+			get_link(doc.doctype, first.invoice),
 			_("DP Invoice") if first.kind == "dp" else _("Progress Invoice"),
 		),
 		title=_("Term Already Billed"),
 	)
 
 
-def get_used_terms(order, exclude=None):
-	"""{nomor baris Payment Schedule: [invoice DP / progress yang pakai termin itu]} buat satu SO."""
+def get_used_terms(order, exclude=None, doctype="Sales Invoice"):
+	"""{nomor baris Payment Schedule: [invoice DP / progress yang pakai termin itu]} buat satu order.
+
+	Invoice progress (retensi) cuma ada di Sales Invoice - di Purchase Invoice yang dihitung DP doang.
+	"""
 	filters = {"custom_dp_order": order, "docstatus": ["<", 2]}
 	if exclude:
 		filters["name"] = ["!=", exclude]
 
+	has_progress = frappe.get_meta(doctype).has_field("custom_is_progress")
+	fields = ["name", "custom_is_dp", "custom_dp_term"]
+	if has_progress:
+		fields += ["custom_is_progress", "custom_progress_term"]
+		or_filters = {"custom_is_dp": 1, "custom_is_progress": 1}
+	else:
+		filters["custom_is_dp"] = 1
+		or_filters = None
+
 	used = {}
 	for row in frappe.get_all(
-		"Sales Invoice",
+		doctype,
 		filters=filters,
-		or_filters={"custom_is_dp": 1, "custom_is_progress": 1},
-		fields=["name", "custom_is_dp", "custom_dp_term", "custom_progress_term"],
+		or_filters=or_filters,
+		fields=fields,
 		order_by="creation asc",
 	):
 		kind = "dp" if row.custom_is_dp else "progress"
-		idx = get_term_index(row.custom_dp_term if kind == "dp" else row.custom_progress_term)
+		idx = get_term_index(row.custom_dp_term if kind == "dp" else row.get("custom_progress_term"))
 		if idx:
 			used.setdefault(idx, []).append(frappe._dict(kind=kind, invoice=row.name))
 
@@ -255,7 +280,7 @@ def get_dp_settings(company, side):
 	if not (item and account):
 		frappe.throw(
 			_("Set the DP Item and the {0} account in Company {1} (section DP Invoice) first.").format(
-				_("Uang Muka Penjualan"),
+				_("Uang Muka Penjualan") if side.party_type == "Customer" else _("Uang Muka Pembelian"),
 				frappe.bold(company),
 			),
 			title=_("DP Invoice Not Set Up"),
@@ -268,7 +293,8 @@ def get_dp_settings(company, side):
 
 
 def get_withholding_category(item, doc, side):
-	return item.get("sales_tax_withholding_category") or frappe.get_cached_value(
+	field = "sales_tax_withholding_category" if side.party_type == "Customer" else "purchase_tax_withholding_category"
+	return item.get(field) or frappe.get_cached_value(
 		side.party_type, doc.get(side.party_field), "tax_withholding_category"
 	)
 
@@ -280,7 +306,7 @@ def get_order_cost_center(order):
 @frappe.whitelist()
 def get_dp_terms(order_doctype, order, invoice=None):
 	"""Pilihan DP Term buat form: baris Payment Schedule order + tanda yang udah di-DP."""
-	if order_doctype != "Sales Order":
+	if order_doctype not in INVOICE_OF_ORDER:
 		frappe.throw(_("Invalid order type."))
 
 	order_doc = frappe.get_doc(order_doctype, order)
@@ -288,7 +314,10 @@ def get_dp_terms(order_doctype, order, invoice=None):
 
 	# termin yang udah dipakai invoice DP / progress lain ditandain (form-nya ngasih peringatan,
 	# server nolak waktu disimpan)
-	used = {idx: rows[0].invoice for idx, rows in get_used_terms(order, exclude=invoice).items()}
+	used = {
+		idx: rows[0].invoice
+		for idx, rows in get_used_terms(order, exclude=invoice, doctype=INVOICE_OF_ORDER[order_doctype]).items()
+	}
 
 	return [
 		{
@@ -422,7 +451,7 @@ def get_billed_before(doc, order, side):
 	item = frappe.qb.DocType(f"{doc.doctype} Item")
 	parent = frappe.qb.DocType(doc.doctype)
 
-	total = (
+	query = (
 		frappe.qb.from_(item)
 		.inner_join(parent)
 		.on(parent.name == item.parent)
@@ -431,12 +460,14 @@ def get_billed_before(doc, order, side):
 			(item[side.order_field] == order)
 			& (parent.docstatus == 1)
 			& (parent.custom_is_dp == 0)
-			# invoice retensi nempel ke SO cuma buat Connections, DPP-nya bukan tagihan barang
-			& (parent.custom_is_retention == 0)
 			& (parent.is_return == 0)
 			& (parent.name != (doc.name or ""))
 		)
-	).run()
+	)
+	# invoice retensi (cuma Sales Invoice) nempel ke SO cuma buat Connections, DPP-nya bukan tagihan barang
+	if frappe.get_meta(doc.doctype).has_field("custom_is_retention"):
+		query = query.where(parent.custom_is_retention == 0)
+	total = query.run()
 
 	return flt(total[0][0]) if total else 0
 
@@ -608,8 +639,9 @@ def make_reverse_journal(doc, method=None):
 			continue
 
 		ratio = flt(row.allocated_amount) / dp_net
+		swap = get_reclassed_vat_swap(doc.doctype, row.dp_invoice)
 		for account, cost_center, value in get_dp_gl_lines(doc.doctype, row.dp_invoice):
-			key = (account, cost_center)
+			key = (swap.get(account, account), cost_center)
 			# dibalik: yang dulu dikredit sekarang didebit, dan sebaliknya
 			lines[key] = lines.get(key, 0) - value * ratio
 
@@ -669,6 +701,25 @@ def make_reverse_journal(doc, method=None):
 		indicator="green",
 		alert=True,
 	)
+
+
+def get_reclassed_vat_swap(doctype, dp_invoice):
+	"""{akun PPN Masukan Tertunda: akun PPN Masukan} kalau PPN tertunda invoice DP pembelian ini udah
+	direklas - jadi yang dibalik akun tempat PPN-nya sekarang berada, bukan akun tertunda yang udah
+	kosong. Belum direklas -> yang dibalik akun tertunda-nya (PPN DP batal ikut kebalik)."""
+	if doctype != "Purchase Invoice":
+		return {}
+
+	from vic_addon.vic.ppn_tertunda import RECLASSED, get_accounts
+
+	values = frappe.db.get_value(
+		doctype, dp_invoice, ["company", "custom_ppn_tertunda", "custom_ppn_tertunda_status"], as_dict=True
+	)
+	if not (values and values.custom_ppn_tertunda and values.custom_ppn_tertunda_status == RECLASSED):
+		return {}
+
+	deferred_account, vat_account = get_accounts(values.company)
+	return {deferred_account: vat_account} if deferred_account and vat_account else {}
 
 
 def cancel_reverse_journal(doc, method=None):

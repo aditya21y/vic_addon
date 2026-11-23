@@ -5,6 +5,9 @@
 frappe.ui.form.on("Purchase Invoice", {
 	refresh(frm) {
 		if (frm.doc.docstatus !== 1 || !frm.doc.custom_ppn_tertunda) return;
+		// udah direklas, atau invoice DP yang udah dibalik di invoice progress/final (PPN tertunda-nya
+		// ikut kebalik) -> gak ada yang perlu direklas
+		if (["Reclassed", "Reversed"].includes(frm.doc.custom_ppn_tertunda_status)) return;
 
 		frm.add_custom_button(__("Reklas PPN Tertunda"), () => make_ppn_reclass_entry(frm), __("Create"));
 	},

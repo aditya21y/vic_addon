@@ -377,15 +377,14 @@ perkiraan. Additional cost (ongkir dll) gak ikut profit rencana — realisasinya
 sebanding. Selisih jual/profit minus dan selisih beli plus ditandain merah.
 
 Implementasi: `vic_addon/vic/costing_realization.py`, report di `vic_addon/vic/report/costing_realization/`.
-#### DP Invoice pakai Item DP (skema sekarang, cuma penjualan)
+#### DP Invoice pakai Item DP (penjualan & pembelian)
 
-Sumber: `new dp schemaa.xlsx`, **Opsi 2**. **Cuma Sales Invoice.** Sisi pembelian dulu ikut skema ini,
-sekarang dicabut: DP ke supplier cukup **advance payment** — Payment Entry (Pay) ke Purchase Order,
-terus dialokasiin di Purchase Invoice lewat tabel **Advances** (*Get Advances Paid*) bawaan ERPNext.
-Field Is DP Invoice / DP Term / tabel DP Invoices di Purchase Invoice dan akun Uang Muka Pembelian di
-Company dibuang (patch `drop_purchase_dp_invoice`; kolom & jurnal lama tetap utuh). Jalan **berdampingan** dengan alur DP lewat Advance
-Invoice (bagian berikutnya) — dua-duanya masih dipakai, tombol *Create > Payment Request* di Sales
-Order & Purchase Order tetap ada.
+Sumber: `new dp schemaa.xlsx`, **Opsi 2**. Dipakai di **Sales Invoice** (DP dari Sales Order) dan
+**Purchase Invoice** (DP ke supplier dari Purchase Order) — mekanismenya sama, arahnya kebalik di
+pembelian (Uang Muka Pembelian = aset, PPN Masukan, hutang ganti piutang). Sisi pembelian sempat
+dicabut (patch `drop_purchase_dp_invoice`), sekarang dibalikin: DP ke supplier **gak lewat Advance
+Invoice lagi** — tombol *Create > Payment Request* (Advance Invoice) di **Purchase Order disembunyiin**
+(`custom_refresh` di `public/js/purchase_order.js`). Di Sales Order tombolnya masih ada.
 
 Contoh order DPP 1.000 + PPN 10%, payment schedule DP 20% + 80%, ditagih progress 50% dua kali:
 
@@ -399,7 +398,25 @@ Contoh order DPP 1.000 + PPN 10%, payment schedule DP 20% + 80%, ditagih progres
 | 6 | Progress 50% kedua | sama kayak #3–#5: reverse 100 + 10, bayar 440 | |
 
 **Setting (Company → section *DP Invoice (Item DP)*):** **DP Item** (item jasa, *Maintain Stock*
-mati, boleh dijual) dan akun **Uang Muka Penjualan** (income baris DP di Sales Invoice).
+mati, boleh dijual **dan** dibeli), akun **Uang Muka Penjualan** (income baris DP di Sales Invoice) dan
+akun **Uang Muka Pembelian** (expense baris DP di Purchase Invoice). Akun Uang Muka Pembelian harus akun
+**aset dengan Account Type kosong** — jangan akun tipe *Payable* (mis. akun Default Advance Paid), baris
+item PI gak punya party jadi ERPNext nolak. Local: `1142.002 - Uang Muka Pembelian DP`.
+
+**Contoh pembelian (dites):** PO DPP 40.000 + PPN 11%, termin DP 20%:
+
+| # | Dokumen | Jurnal |
+| --- | --- | --- |
+| 1 | Invoice DP (Purchase Invoice, *Is DP Invoice*, PPN Tertunda dicentang) | Dr Uang Muka Pembelian 8.000 / Dr PPN Masukan Tertunda 880 / Cr Hutang 8.880 (+ PPh 23 kalau supplier kena) |
+| 2 | Reklas PPN Tertunda (faktur DP dateng) | Dr PPN Masukan 880 / Cr PPN Masukan Tertunda 880 |
+| 3 | Invoice final (barang, DP Allocations ketarik otomatis) | Dr barang 40.000 / Dr PPN Masukan 4.400 / Cr Hutang 44.400 |
+| 4 | Reverse Journal (otomatis waktu #3 submit) | Cr Uang Muka Pembelian 8.000 / Cr PPN Masukan 880 / Dr Hutang 8.880 → sisa tagihan berkurang |
+
+**DP + PPN Tertunda:** Reverse Journal ngebalik jurnal invoice DP apa adanya, kecuali kalau PPN tertunda
+invoice DP-nya **udah direklas** — yang dibalik **PPN Masukan** (tempat PPN-nya sekarang), bukan akun
+tertunda yang udah kosong. Belum direklas → yang dibalik akun tertunda (PPN DP ikut batal), dan invoice DP
+itu **gak bisa direklas lagi**. Jurnal reklas invoice DP yang udah dibalik juga **gak bisa dicancel**
+(PPN Masukan bakal minus) — cancel invoice final-nya dulu.
 
 **Invoice DP** — bikin Sales Invoice dari Sales Order seperti biasa, lalu centang **Is DP
 Invoice** dan pilih **DP Term** (baris Payment Schedule order). Waktu disimpan semua item diganti
@@ -441,11 +458,22 @@ tabel deskripsi penagihan khusus buat print (Opsi A di Excel).
 Implementasi: `vic_addon/vic/dp_item_invoice.py`, `vic_addon/public/js/dp_item_invoice.js`,
 child table **DP Allocation**.
 
-#### Retensi (invoice progress & invoice retensi)
+#### Retensi (invoice progress & invoice retensi) — penjualan & pembelian
 
 Retensi = sisa bayar yang ditahan customer padahal barang udah dikirim penuh (mis. termin SO
 "dp 20%, 75% progress, 5% retensi"). Ditagih terpisah di akhir, pakai invoice + faktur sendiri.
 Jalan bareng skema DP Item.
+
+**Pembelian sama persis** (Purchase Invoice dari Purchase Order): yang nahan retensi kita, ke supplier.
+Field Is Progress Invoice / Progress Term / Is Retention Invoice ada di Purchase Invoice juga, termin
+retensi diambil dari Payment Schedule PO, dan invoice retensinya dari tombol **Create → Retention
+Invoice** di **Purchase Order**. Bedanya cuma akunnya: baris RETENSI pakai **Hutang Retensi**
+(kewajiban) — invoice progress nge-kredit Hutang Retensi (hutang dagang berkurang sebesar retensi),
+invoice retensi nge-debit balik.
+
+Contoh pembelian (dites): PO DPP 20.000 + PPN 11%, termin 20/75/5 → DP 4.440 → progress barang 20.000 +
+RETENSI −1.000, PPN 2.090, DP 4.440 dibalik → sisa tagih 16.650 → retensi 1.000 + PPN 110 = 1.110 → total
+ke supplier **22.200 = grand total PO**, saldo Uang Muka Pembelian & Hutang Retensi balik 0.
 
 | # | Invoice | Yang dilakuin user | Yang otomatis |
 | --- | --- | --- | --- |
@@ -482,8 +510,9 @@ Term; kalau gak dicentang, dari nama/deskripsinya yang mengandung "retensi"/"ret
   already billed in ... (DP Invoice)*). Sebaliknya, termin yang udah dipakai invoice progress gak bisa
   jadi DP Term. Termin progress yang sama **boleh** dipakai lebih dari satu invoice progress — barang
   yang dikirim bertahap ditagih per pengiriman pakai termin progress yang sama.
-- *Allow Negative rates for Items* (setelan global ERPNext) harus nyala, tapi yang boleh rate minus
-  **cuma baris RETENSI di invoice progress** — item lain ditolak.
+- *Allow Negative rates for Items* (setelan global ERPNext — **Selling Settings** buat SI, **Buying
+  Settings** buat PI) harus nyala, tapi yang boleh rate minus **cuma baris RETENSI di invoice progress** —
+  item lain ditolak.
 - Invoice retensi ditolak kalau retensi order itu udah habis ditagih.
 - Invoice progress yang retensinya udah ditagih gak bisa dicancel sebelum invoice retensinya dicancel.
 - Invoice retensi yang narik DP: pembulatan grand total dimatiin, biar DP yang dibalik pas dengan
@@ -494,20 +523,23 @@ Term; kalau gak dicentang, dari nama/deskripsinya yang mengandung "retensi"/"ret
 **Setup sekali per site/company:**
 
 1. Akun **Piutang Retensi** (Asset; tipe akun **jangan** *Receivable* — akun tipe itu wajib party di
-   tiap jurnal). Local: `1132.002 - Piutang Retensi - N`.
-2. Item **RETENSI** (non-stock, sales item).
-3. Company → section *DP Invoice (Item DP)*: **Retention Item** = RETENSI, **Piutang Retensi** = akun di
-   atas.
-4. Master **Payment Term** termin retensi: centang **Is Retention** (opsional kalau namanya udah
+   tiap jurnal). Local: `1132.002 - Piutang Retensi - N`. **Jangan** akun pendapatan (Penjualan).
+2. Akun **Hutang Retensi** buat pembelian (Liability; tipe akun **jangan** *Payable*). Local:
+   `2241.002 - Hutang Retensi - N`.
+3. Item **RETENSI** (non-stock, **sales & purchase item**).
+4. Company → section *DP Invoice (Item DP)*: **Retention Item** = RETENSI, **Piutang Retensi** & **Hutang
+   Retensi** = akun di atas.
+5. Master **Payment Term** termin retensi: centang **Is Retention** (opsional kalau namanya udah
    mengandung "retensi").
-5. **Selling Settings → Allow Negative rates for Items** dinyalain.
+6. **Selling Settings** dan **Buying Settings → Allow Negative rates for Items** dinyalain.
 
 Implementasi: `vic_addon/vic/retention.py`, form di `vic_addon/public/js/dp_item_invoice.js`.
 
 #### DP Invoice (Payment Request) + sisa PPN/PPh di invoice final
 
-> Masih dipakai, berdampingan dengan skema Item DP di atas. Sempat disembunyiin waktu skema Item DP
-> masuk, lalu dibalikin karena alur ini ternyata masih kepakai.
+> Masih dipakai di **penjualan** (tombol di Sales Order), berdampingan dengan skema Item DP di atas.
+> Di **pembelian udah gak dipakai** — tombol *Create > Payment Request* di Purchase Order disembunyiin,
+> DP ke supplier pakai Invoice DP (Purchase Invoice). Advance Invoice pembelian lama tetap jalan.
 
 Alur: **PO/SO → Payment Request (DP Invoice) → Payment Entry (DP) → Invoice final**
 
@@ -697,6 +729,21 @@ akun penampung tetap kepindah.
 
 Implementasi: `vic_addon/vic/dp_ppn.py`.
 
+#### Link ke jurnal otomatis (dashboard SI / PI / Payment Entry)
+
+Jurnal yang dibikin sistem gak "ujug-ujug" muncul di GL: di form dokumen sumbernya (submitted) muncul
+**indikator dashboard yang bisa diklik** ke Journal Entry-nya, lengkap sama nomor & nilainya.
+
+| Indikator | Muncul di | Jurnal |
+| --- | --- | --- |
+| **DP Reversed: ACC-JV-… (nilai)** | invoice progress/final SI & PI yang narik DP | Reverse Journal DP (`custom_dp_invoice`) |
+| **DP Reversed in ACC-…INV-…: ACC-JV-…** | invoice DP — di invoice mana DP-nya dibalik | Reverse Journal DP invoice progress/final-nya |
+| **PPN Tertunda Reclass: ACC-JV-…** | Purchase Invoice yang dicentang PPN Tertunda (draft-nya ikut, warna oranye) | Reklas PPN Tertunda (`custom_ppn_tertunda_invoice`) |
+| **PPN DP Reclass: ACC-JV-…** | Payment Entry DP dari Advance Invoice | Reklas PPN DP (`custom_dp_ppn_payment_entry`) |
+
+Nilainya Total Debit jurnalnya (mis. reverse DP 4.000 + PPN 440 → 4.440). Implementasi:
+`vic_addon/vic/auto_journal.py` + `vic_addon/public/js/auto_journal.js`.
+
 #### PPN Masukan Tertunda (Purchase Invoice)
 
 Purchase Invoice yang **faktur pajaknya belum diterima**: PPN-nya dicatat dulu di akun PPN
@@ -732,9 +779,27 @@ Jalannya:
    Debit note (nilai minus) arahnya kebalik.
 
 Jurnalnya nyimpen nomor invoice-nya (field **PPN Tertunda Invoice**, `custom_ppn_tertunda_invoice`).
-Satu invoice cuma dapat satu jurnal reklas: tombolnya diklik lagi = jurnal yang udah ada (draft
-atau submitted) yang dibuka. Kalau jurnalnya dibatalin, tombolnya bisa bikin yang baru. Selama
-jurnal reklasnya submitted, invoice-nya gak bisa dibatalin (link-nya ngunci).
+Satu invoice cuma dapat satu jurnal reklas: tombolnya diklik lagi selagi jurnalnya masih draft = draft
+itu yang dibuka. Selama jurnal reklasnya submitted, invoice-nya gak bisa dibatalin (link-nya ngunci).
+
+**Status reklas** — field **PPN Tertunda Status** (`custom_ppn_tertunda_status`, read-only, **tampil di
+list view** + filter standar Purchase Invoice):
+
+| Status | Kapan |
+| --- | --- |
+| **Not Reclassed** | PPN Tertunda dicentang (di-set waktu simpan/submit) |
+| **Reclassed** | jurnal reklas-nya disubmit (hook `on_submit` Journal Entry) |
+| **Reversed** | invoice **DP** yang udah dibalik di invoice progress/final submitted — PPN tertunda-nya ikut kebalik lewat Reverse Journal, jadi **gak perlu direklas** |
+| dihitung ulang | jurnal reklas dicancel, atau invoice progress/final yang ngebalik DP-nya dicancel (balik Not Reclassed) |
+
+Status dihitung dari kondisi dokumennya (`get_status` di `vic/ppn_tertunda.py`): ada jurnal reklas
+submitted → Reclassed; kalau enggak, invoice DP yang dipakai invoice progress/final submitted →
+Reversed; sisanya Not Reclassed. Diperbarui tiap jurnal reklas submit/cancel dan tiap invoice yang punya
+tabel DP Invoices submit/cancel.
+
+Tombol **Reklas PPN Tertunda** cuma muncul di invoice submitted yang dicentang PPN Tertunda dan statusnya
+**Not Reclassed** — berlaku di semua Purchase Invoice, termasuk Invoice DP. Invoice lama diisi statusnya
+lewat patch `set_ppn_tertunda_status`.
 
 Implementasi: `vic_addon/vic/ppn_tertunda.py` + `vic_addon/public/js/purchase_invoice.js`.
 

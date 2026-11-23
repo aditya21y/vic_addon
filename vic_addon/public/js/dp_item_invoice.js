@@ -5,42 +5,50 @@
 // Invoice progress: tombol "Get DP Invoices" narik DP dari order yang sama ke tabel DP Allocations;
 // waktu submit, porsi itu dibalik lewat Reverse Journal yang ngurangin tagihan invoice ini.
 
-// Cuma Sales Invoice - DP ke supplier lewat advance payment di Purchase Order.
-frappe.ui.form.on("Sales Invoice", {
-	refresh(frm) {
-		load_dp_terms(frm);
-		add_get_dp_button(frm);
-		auto_get_dp_invoices(frm);
-	},
+// Sales Invoice (DP dari Sales Order) & Purchase Invoice (DP dari Purchase Order).
+const DP_SIDE = {
+	"Sales Invoice": { order_doctype: "Sales Order", order_field: "sales_order" },
+	"Purchase Invoice": { order_doctype: "Purchase Order", order_field: "purchase_order" },
+};
 
-	custom_is_dp(frm) {
-		if (frm.doc.custom_is_dp && !frm.doc.custom_dp_order) {
-			const row = (frm.doc.items || []).find((item) => item.sales_order);
-			if (row) frm.set_value("custom_dp_order", row.sales_order);
-		}
-		load_dp_terms(frm);
-		add_get_dp_button(frm);
-	},
+Object.keys(DP_SIDE).forEach((doctype) => {
+	frappe.ui.form.on(doctype, {
+		refresh(frm) {
+			load_dp_terms(frm);
+			add_get_dp_button(frm);
+			auto_get_dp_invoices(frm);
+		},
 
-	custom_dp_order(frm) {
-		frm.set_value("custom_dp_term", "");
-		frm.set_value("custom_dp_percentage", 0);
-		load_dp_terms(frm);
-	},
+		custom_is_dp(frm) {
+			if (frm.doc.custom_is_dp && !frm.doc.custom_dp_order) {
+				const field = DP_SIDE[frm.doctype].order_field;
+				const row = (frm.doc.items || []).find((item) => item[field]);
+				if (row) frm.set_value("custom_dp_order", row[field]);
+			}
+			load_dp_terms(frm);
+			add_get_dp_button(frm);
+		},
 
-	custom_dp_term(frm) {
-		const term = (frm.__dp_terms || []).find((row) => row.label === frm.doc.custom_dp_term);
-		if (!term) return;
+		custom_dp_order(frm) {
+			frm.set_value("custom_dp_term", "");
+			frm.set_value("custom_dp_percentage", 0);
+			load_dp_terms(frm);
+		},
 
-		frm.set_value("custom_dp_percentage", term.portion);
-		if (term.used_in) {
-			frappe.msgprint({
-				title: __("DP Term Already Billed"),
-				indicator: "orange",
-				message: __("This term is already billed in {0}.", [term.used_in]),
-			});
-		}
-	},
+		custom_dp_term(frm) {
+			const term = (frm.__dp_terms || []).find((row) => row.label === frm.doc.custom_dp_term);
+			if (!term) return;
+
+			frm.set_value("custom_dp_percentage", term.portion);
+			if (term.used_in) {
+				frappe.msgprint({
+					title: __("DP Term Already Billed"),
+					indicator: "orange",
+					message: __("This term is already billed in {0}.", [term.used_in]),
+				});
+			}
+		},
+	});
 });
 
 function load_dp_terms(frm) {
@@ -52,7 +60,7 @@ function load_dp_terms(frm) {
 	frappe.call({
 		method: "vic_addon.vic.dp_item_invoice.get_dp_terms",
 		args: {
-			order_doctype: "Sales Order",
+			order_doctype: DP_SIDE[frm.doctype].order_doctype,
 			order: frm.doc.custom_dp_order,
 			invoice: frm.is_new() ? null : frm.doc.name,
 		},
@@ -80,7 +88,8 @@ function auto_get_dp_invoices(frm) {
 	if (!frm.is_new() || frm.__dp_auto_loaded || frm.doc.custom_is_dp || frm.doc.is_return) return;
 	if ((frm.doc.custom_dp_allocations || []).length) return;
 
-	if (!(frm.doc.items || []).some((item) => item.sales_order)) return;
+	const field = DP_SIDE[frm.doctype].order_field;
+	if (!(frm.doc.items || []).some((item) => item[field])) return;
 
 	frm.__dp_auto_loaded = true;
 	get_dp_invoices(frm, false);
@@ -116,33 +125,36 @@ function get_dp_invoices(frm, notify) {
 	});
 }
 
-// Retensi (cuma Sales Invoice) - lihat vic_addon/vic/retention.py.
+// Retensi (Sales Invoice & Purchase Invoice) - lihat vic_addon/vic/retention.py.
 // Invoice progress: centang "Is Progress Invoice" + pilih Progress Term; baris Retensi (minus)
-// ketambah sendiri waktu disimpan. Invoice retensi: centang "Is Retention Invoice" + pilih Sales
-// Order; item diganti baris Retensi (plus) dan sisa DP-nya langsung ditarik.
-frappe.ui.form.on("Sales Invoice", {
-	refresh(frm) {
-		load_progress_terms(frm);
-	},
+// ketambah sendiri waktu disimpan. Invoice retensi: centang "Is Retention Invoice" + pilih order;
+// item diganti baris Retensi (plus) dan sisa DP-nya langsung ditarik.
+Object.keys(DP_SIDE).forEach((doctype) => {
+	frappe.ui.form.on(doctype, {
+		refresh(frm) {
+			load_progress_terms(frm);
+		},
 
-	custom_is_progress(frm) {
-		if (frm.doc.custom_is_progress) {
-			const row = (frm.doc.items || []).find((item) => item.sales_order);
-			if (row && frm.doc.custom_dp_order !== row.sales_order) frm.set_value("custom_dp_order", row.sales_order);
-			// DP order ini langsung ditarik kalau tabelnya masih kosong
-			if (frm.doc.docstatus === 0 && !(frm.doc.custom_dp_allocations || []).length) get_dp_invoices(frm, false);
-		}
-		load_progress_terms(frm);
-	},
+		custom_is_progress(frm) {
+			if (frm.doc.custom_is_progress) {
+				const field = DP_SIDE[frm.doctype].order_field;
+				const row = (frm.doc.items || []).find((item) => item[field]);
+				if (row && frm.doc.custom_dp_order !== row[field]) frm.set_value("custom_dp_order", row[field]);
+				// DP order ini langsung ditarik kalau tabelnya masih kosong
+				if (frm.doc.docstatus === 0 && !(frm.doc.custom_dp_allocations || []).length) get_dp_invoices(frm, false);
+			}
+			load_progress_terms(frm);
+		},
 
-	custom_dp_order(frm) {
-		frm.set_value("custom_progress_term", "");
-		load_progress_terms(frm);
-		// invoice retensi: sisa DP order ini langsung ditarik ke tabel DP Invoices
-		if (frm.doc.custom_is_retention && frm.doc.custom_dp_order && frm.doc.docstatus === 0) {
-			get_dp_invoices(frm, false);
-		}
-	},
+		custom_dp_order(frm) {
+			frm.set_value("custom_progress_term", "");
+			load_progress_terms(frm);
+			// invoice retensi: sisa DP order ini langsung ditarik ke tabel DP Invoices
+			if (frm.doc.custom_is_retention && frm.doc.custom_dp_order && frm.doc.docstatus === 0) {
+				get_dp_invoices(frm, false);
+			}
+		},
+	});
 });
 
 function load_progress_terms(frm) {
@@ -154,7 +166,11 @@ function load_progress_terms(frm) {
 	frappe.call({
 		method: "vic_addon.vic.retention.get_progress_terms",
 		// termin yang udah ditagih invoice DP gak ditawarin
-		args: { order: frm.doc.custom_dp_order, invoice: frm.is_new() ? null : frm.doc.name },
+		args: {
+			order: frm.doc.custom_dp_order,
+			invoice: frm.is_new() ? null : frm.doc.name,
+			order_doctype: DP_SIDE[frm.doctype].order_doctype,
+		},
 		callback({ message }) {
 			const options = [""].concat((message || []).map((row) => row.label));
 			if (frm.doc.custom_progress_term && !options.includes(frm.doc.custom_progress_term)) {

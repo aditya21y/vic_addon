@@ -97,9 +97,12 @@ doctype_js["Payment Request"] = ["public/js/payment_request.js"]
 doctype_js["Landed Cost Voucher"] = ["public/js/landed_cost_voucher.js"]
 # isi Deductions or Loss -> Paid/Received Amount dihitung ulang, Allocated tetap sebesar Outstanding
 doctype_js.setdefault("Payment Entry", []).append("public/js/payment_entry_deduction.js")
-# skema DP pakai Item DP (cuma penjualan; DP ke supplier lewat advance payment di PO):
-# pilihan term DP + tombol Get DP Invoices
-doctype_js.setdefault("Sales Invoice", []).append("public/js/dp_item_invoice.js")
+# skema DP pakai Item DP (penjualan & pembelian): pilihan term DP + tombol Get DP Invoices
+for doctype in ("Sales Invoice", "Purchase Invoice"):
+	doctype_js.setdefault(doctype, []).append("public/js/dp_item_invoice.js")
+# link ke jurnal otomatis (Reverse Journal DP, Reklas PPN Tertunda, Reklas PPN DP) di dashboard
+for doctype in ("Sales Invoice", "Purchase Invoice", "Payment Entry"):
+	doctype_js.setdefault(doctype, []).append("public/js/auto_journal.js")
 # tombol bikin PO per supplier
 doctype_js["Sales Order"].append("public/js/sales_order.js")
 # PO dropship: tombol bikin Delivery Note, tombol Purchase Receipt disembunyiin
@@ -430,26 +433,47 @@ for doctype in ("Sales Invoice", "Purchase Invoice"):
 	doc_events[doctype]["before_validate"] = ["vic_addon.vic.advance_tax.restore_tax_rows"]
 	doc_events[doctype]["validate"].append("vic_addon.vic.advance_tax.deduct_advance_taxes")
 
-# Skema DP pakai Item DP - cuma Sales Invoice. DP ke supplier cukup advance payment di PO.
-# invoice DP (Is DP Invoice): semua item diganti satu baris Item DP senilai term DP-nya
-doc_events["Sales Invoice"]["before_validate"].insert(0, "vic_addon.vic.dp_item_invoice.set_dp_invoice")
-# invoice progress: DP dari order yang sama dibalik lewat Reverse Journal waktu submit
-doc_events["Sales Invoice"]["validate"].append("vic_addon.vic.dp_item_invoice.validate_dp_allocations")
-doc_events["Sales Invoice"].setdefault("on_submit", [])
-if isinstance(doc_events["Sales Invoice"]["on_submit"], str):
-	doc_events["Sales Invoice"]["on_submit"] = [doc_events["Sales Invoice"]["on_submit"]]
-doc_events["Sales Invoice"]["on_submit"].append("vic_addon.vic.dp_item_invoice.make_reverse_journal")
-doc_events["Sales Invoice"]["before_cancel"] = [
-	"vic_addon.vic.dp_item_invoice.block_cancel_of_used_dp",
-	"vic_addon.vic.dp_item_invoice.cancel_reverse_journal",
-]
+# Skema DP pakai Item DP - Sales Invoice & Purchase Invoice (Advance Invoice di PO gak dipakai lagi)
+for doctype in ("Sales Invoice", "Purchase Invoice"):
+	# invoice DP (Is DP Invoice): semua item diganti satu baris Item DP senilai term DP-nya
+	doc_events[doctype]["before_validate"].insert(0, "vic_addon.vic.dp_item_invoice.set_dp_invoice")
+	# invoice progress / final: DP dari order yang sama dibalik lewat Reverse Journal waktu submit
+	doc_events[doctype]["validate"].append("vic_addon.vic.dp_item_invoice.validate_dp_allocations")
+	doc_events[doctype].setdefault("on_submit", [])
+	if isinstance(doc_events[doctype]["on_submit"], str):
+		doc_events[doctype]["on_submit"] = [doc_events[doctype]["on_submit"]]
+	doc_events[doctype]["on_submit"].append("vic_addon.vic.dp_item_invoice.make_reverse_journal")
+	doc_events[doctype]["before_cancel"] = [
+		"vic_addon.vic.dp_item_invoice.block_cancel_of_used_dp",
+		"vic_addon.vic.dp_item_invoice.cancel_reverse_journal",
+	]
+
+# PPN Tertunda: status reklas di Purchase Invoice ngikut jurnal reklas-nya (submit / cancel)
+doc_events.setdefault("Journal Entry", {})
+for event in ("on_submit", "on_cancel"):
+	if isinstance(doc_events["Journal Entry"].get(event), str):
+		doc_events["Journal Entry"][event] = [doc_events["Journal Entry"][event]]
+	doc_events["Journal Entry"].setdefault(event, []).append(
+		"vic_addon.vic.ppn_tertunda.update_status_from_journal"
+	)
+doc_events["Journal Entry"].setdefault("before_cancel", []).append(
+	"vic_addon.vic.ppn_tertunda.block_cancel_after_dp_reversed"
+)
+# invoice DP yang dibalik di invoice progress/final -> status PPN Tertunda-nya Reversed (gak perlu reklas)
+for event in ("on_submit", "on_cancel"):
+	if isinstance(doc_events["Purchase Invoice"].get(event), str):
+		doc_events["Purchase Invoice"][event] = [doc_events["Purchase Invoice"][event]]
+	doc_events["Purchase Invoice"].setdefault(event, []).append(
+		"vic_addon.vic.ppn_tertunda.update_dp_status_from_invoice"
+	)
 
 # retensi: baris RETENSI minus di invoice progress, plus di invoice retensi (lihat vic/retention.py)
-doc_events["Sales Invoice"]["before_validate"].insert(1, "vic_addon.vic.retention.set_retention")
+for doctype in ("Sales Invoice", "Purchase Invoice"):
+	doc_events[doctype]["before_validate"].insert(1, "vic_addon.vic.retention.set_retention")
+	doc_events[doctype]["validate"].append("vic_addon.vic.retention.validate_negative_rates")
+	doc_events[doctype]["before_cancel"].insert(0, "vic_addon.vic.retention.block_cancel_of_billed_retention")
 # SPP / SPK kwitansi yang masih kosong diisi dari Customer's Purchase Order (invoice, lalu Sales Order)
 doc_events["Sales Invoice"]["before_validate"].append("vic_addon.vic.print_utils.set_spp_from_sales_order")
-doc_events["Sales Invoice"]["validate"].append("vic_addon.vic.retention.validate_negative_rates")
-doc_events["Sales Invoice"]["before_cancel"].insert(0, "vic_addon.vic.retention.block_cancel_of_billed_retention")
 
 # alamat kirim dropship itu alamat customer, yang ditolak validasi alamat bawaan ERPNext -
 # disingkirin sebelum validasi inti, dipasang lagi sesudahnya

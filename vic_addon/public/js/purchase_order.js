@@ -31,6 +31,13 @@ function address_to_text(html) {
 		.join("\n");
 }
 
+// Advance Invoice (Payment Request) dari PO gak dipakai lagi - DP ke supplier pakai Invoice DP
+// (Purchase Invoice, centang Is DP Invoice). Tombolnya dipasang controller ERPNext
+// (`cscript.refresh`) sesudah handler `frappe.ui.form.on`, jadi dicopotnya di `custom_refresh`.
+cur_frm.cscript.custom_refresh = function () {
+	this.frm.remove_custom_button(__("Payment Request"), __("Create"));
+};
+
 frappe.ui.form.on("Purchase Order", {
 	refresh(frm) {
 		if (frm.doc.docstatus !== 1) return;
@@ -225,3 +232,29 @@ function open_target_doc(frm, selected, options) {
 		},
 	});
 }
+
+// Invoice retensi pembelian: PO yang barangnya udah ketagih semua gak bisa bikin Purchase Invoice
+// lewat tombol bawaan, jadi dibikin dari tombol ini - muncul kalau masih ada retensi yang ditahan
+// di invoice progress tapi belum ditagih. Lihat vic_addon/vic/retention.py.
+frappe.ui.form.on("Purchase Order", {
+	refresh(frm) {
+		if (frm.doc.docstatus !== 1) return;
+
+		frappe.call({
+			method: "vic_addon.vic.retention.get_unbilled_retention",
+			args: { purchase_order: frm.doc.name },
+			callback({ message }) {
+				if (!flt(message)) return;
+				frm.add_custom_button(
+					__("Retention Invoice"),
+					() =>
+						frappe.model.open_mapped_doc({
+							method: "vic_addon.vic.retention.make_purchase_retention_invoice",
+							frm: frm,
+						}),
+					__("Create")
+				);
+			},
+		});
+	},
+});

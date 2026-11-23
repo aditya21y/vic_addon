@@ -25,6 +25,13 @@ from frappe.utils import flt, get_link_to_form, nowdate
 
 INVOICE_LINK_FIELD = "custom_ppn_tertunda_invoice"
 
+# Status reklas di Purchase Invoice (field `custom_ppn_tertunda_status`, tampil di list view)
+STATUS_FIELD = "custom_ppn_tertunda_status"
+NOT_RECLASSED = "Not Reclassed"
+RECLASSED = "Reclassed"
+# invoice DP yang udah dibalik di invoice progress/final: PPN tertunda-nya ikut kebalik, gak perlu reklas
+REVERSED = "Reversed"
+
 
 def get_accounts(company):
 	"""(akun PPN Masukan Tertunda, akun PPN Masukan) dari Company."""
@@ -61,6 +68,12 @@ def set_ppn_tertunda_account(doc, method=None):
 	Tertunda. Dilepas -> dibalikin lagi. Swap-nya antar dua akun Company, jadi bolak-balik aman
 	dan idempoten. Akun Company belum di-set -> dilewatin (validasi submit yang negur).
 	"""
+	# status reklas: invoice baru / yang centangannya diubah ikut di-set (yang udah Reclassed dibiarin)
+	if not doc.get("custom_ppn_tertunda"):
+		doc.set(STATUS_FIELD, None)
+	elif doc.get(STATUS_FIELD) not in (RECLASSED, REVERSED):
+		doc.set(STATUS_FIELD, NOT_RECLASSED)
+
 	deferred_account, vat_account = get_accounts(doc.company)
 	if not (deferred_account and vat_account):
 		return
@@ -126,6 +139,20 @@ def make_reclass_entry(purchase_invoice):
 	if existing:
 		return {"journal_entry": existing, "existing": 1}
 
+	# invoice DP yang udah dibalik di invoice final: PPN tertunda-nya ikut kebalik (akun tertunda udah
+	# dikredit lewat Reverse Journal), jadi gak ada lagi yang bisa direklas
+	if doc.get("custom_is_dp"):
+		from vic_addon.vic.dp_item_invoice import get_progress_invoices_using
+
+		used_in = get_progress_invoices_using(doc.doctype, doc.name)
+		if used_in:
+			frappe.throw(
+				_("DP Invoice {0} is already reversed in {1}, so its PPN Tertunda was reversed too. Nothing to reclassify.").format(
+					doc.name, ", ".join(get_link_to_form(doc.doctype, name) for name in used_in)
+				),
+				title=_("Cannot Reclassify"),
+			)
+
 	deferred_account, vat_account = get_accounts(doc.company)
 	if not (deferred_account and vat_account):
 		frappe.throw(
@@ -167,3 +194,60 @@ def make_reclass_entry(purchase_invoice):
 	entry.insert()
 
 	return {"journal_entry": entry.name, "existing": 0}
+
+
+def get_status(invoice):
+	"""Status PPN tertunda satu Purchase Invoice: Reclassed (jurnal reklas submitted), Reversed (invoice
+	DP yang udah dibalik di invoice progress/final submitted), selain itu Not Reclassed."""
+	if frappe.db.exists("Journal Entry", {INVOICE_LINK_FIELD: invoice, "docstatus": 1}):
+		return RECLASSED
+
+	if frappe.db.get_value("Purchase Invoice", invoice, "custom_is_dp"):
+		from vic_addon.vic.dp_item_invoice import get_progress_invoices_using
+
+		if get_progress_invoices_using("Purchase Invoice", invoice):
+			return REVERSED
+
+	return NOT_RECLASSED
+
+
+def refresh_status(invoice):
+	"""Hitung ulang & simpan status PPN tertunda invoice ini (cuma yang dicentang PPN Tertunda)."""
+	if not frappe.db.get_value("Purchase Invoice", invoice, "custom_ppn_tertunda"):
+		return
+	frappe.db.set_value("Purchase Invoice", invoice, STATUS_FIELD, get_status(invoice))
+
+
+def update_status_from_journal(doc, method=None):
+	"""Hook `on_submit` / `on_cancel` Journal Entry: jurnal reklas submit -> invoice-nya Reclassed,
+	dibatalin -> dihitung ulang (Not Reclassed / Reversed). Status ini yang nampil di list view."""
+	invoice = doc.get(INVOICE_LINK_FIELD)
+	if invoice and frappe.db.exists("Purchase Invoice", invoice):
+		refresh_status(invoice)
+
+
+def update_dp_status_from_invoice(doc, method=None):
+	"""Hook `on_submit` / `on_cancel` Purchase Invoice: invoice DP yang dibalik di tabel DP Allocations
+	invoice ini statusnya dihitung ulang - dibalik -> Reversed, invoice ini dicancel -> balik lagi."""
+	for invoice in {row.dp_invoice for row in doc.get("custom_dp_allocations") or [] if row.dp_invoice}:
+		refresh_status(invoice)
+
+
+def block_cancel_after_dp_reversed(doc, method=None):
+	"""Hook `before_cancel` Journal Entry: jurnal reklas invoice DP yang udah dibalik di invoice final
+	gak boleh dicancel - Reverse Journal-nya udah ngebalik PPN dari akun PPN Masukan (hasil reklas ini),
+	jadi kalau reklasnya dicancel PPN Masukan minus. Cancel invoice final-nya dulu."""
+	invoice = doc.get(INVOICE_LINK_FIELD)
+	if not invoice or not frappe.db.get_value("Purchase Invoice", invoice, "custom_is_dp"):
+		return
+
+	from vic_addon.vic.dp_item_invoice import get_progress_invoices_using
+
+	used_in = get_progress_invoices_using("Purchase Invoice", invoice)
+	if used_in:
+		frappe.throw(
+			_("DP Invoice {0} is already reversed in {1} using the reclassified PPN Masukan. Cancel those invoices first.").format(
+				invoice, ", ".join(get_link_to_form("Purchase Invoice", name) for name in used_in)
+			),
+			title=_("Cannot Cancel Reclass"),
+		)
