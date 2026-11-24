@@ -109,7 +109,7 @@ doctype_js["Sales Order"].append("public/js/sales_order.js")
 doctype_js["Purchase Order"].append("public/js/purchase_order.js")
 # Delivered To keisi dari Shipping Address, bisa diedit (sama kayak PO)
 doctype_js.setdefault("Delivery Note", []).append("public/js/delivery_note.js")
-# deposit ke supplier: tombol Pay Deposit di PO, akun deposit di Payment Entry
+# deposit ke supplier: tombol Pay Deposit & Return Deposit di PO, akun deposit di Payment Entry
 doctype_js["Purchase Order"].append("public/js/vendor_deposit.js")
 doctype_js["Payment Entry"].append("public/js/vendor_deposit.js")
 # RFQ: pilihan Project disaring ke Customer-nya
@@ -123,7 +123,11 @@ doctype_js.setdefault("Purchase Receipt", []).append("public/js/purchase_receipt
 # doctype_js = {"doctype" : "public/js/doctype.js"}
 # doctype_list_js = {"doctype" : "public/js/doctype_list.js"}
 # list view Purchase Invoice: aksi bulk Reklas PPN Tertunda (lihat vic/ppn_tertunda.py)
-doctype_list_js = {"Purchase Invoice": "public/js/purchase_invoice_list.js"}
+doctype_list_js = {
+	"Purchase Invoice": "public/js/purchase_invoice_list.js",
+	# Deposit Status dikasih warna di list view PO
+	"Purchase Order": "public/js/purchase_order_list.js",
+}
 # doctype_tree_js = {"doctype" : "public/js/doctype_tree.js"}
 # doctype_calendar_js = {"doctype" : "public/js/doctype_calendar.js"}
 
@@ -461,6 +465,17 @@ for event in ("on_submit", "on_cancel"):
 doc_events["Journal Entry"].setdefault("before_cancel", []).append(
 	"vic_addon.vic.ppn_tertunda.block_cancel_after_dp_reversed"
 )
+# Return Deposit dari PO: jurnalnya dicek ke PO, Deposit Returned + Deposit Status PO ngikut submit / cancel
+if isinstance(doc_events["Journal Entry"].get("validate"), str):
+	doc_events["Journal Entry"]["validate"] = [doc_events["Journal Entry"]["validate"]]
+doc_events["Journal Entry"].setdefault("validate", []).append(
+	"vic_addon.vic.vendor_deposit.validate_deposit_return"
+)
+for event in ("on_submit", "on_cancel"):
+	doc_events["Journal Entry"][event].append("vic_addon.vic.vendor_deposit.update_deposit_paid")
+# PE deposit gak bisa dibatalin kalau deposit-nya udah dibalikin lebih dari sisa yang dibayar
+doc_events["Payment Entry"]["before_cancel"] = "vic_addon.vic.vendor_deposit.block_cancel_after_return"
+
 # invoice DP yang dibalik di invoice progress/final -> status PPN Tertunda-nya Reversed (gak perlu reklas)
 for event in ("on_submit", "on_cancel"):
 	if isinstance(doc_events["Purchase Invoice"].get(event), str):

@@ -826,9 +826,11 @@ biaya dan bukan uang muka barang. Tanpa PPN/PPh.
 | Tempat | Field / tombol |
 | --- | --- |
 | Company → section **Vendor Deposit** | **Vendor Deposit Account** — akun aset (bukan grup) |
-| Purchase Order (bagian total, di bawah Advance Paid) | **Deposit Amount** (mata uang perusahaan, bisa diubah setelah submit) + **Deposit Paid** (otomatis) |
-| Purchase Order submitted | tombol **Pay Deposit** — muncul selama Deposit Paid < Deposit Amount |
+| Purchase Order (bagian total, di bawah Advance Paid) | **Deposit Amount** (mata uang perusahaan, bisa diubah setelah submit) + **Deposit Paid**, **Deposit Returned**, **Deposit Status** (otomatis) |
+| Purchase Order submitted | tombol **Pay Deposit** — muncul selama Deposit Paid < Deposit Amount dan belum ada yang dibalikin |
+| Purchase Order submitted | tombol **Return Deposit** — muncul selama Deposit Paid > Deposit Returned |
 | Payment Entry | **Deposit for Purchase Order** (penanda, read only) |
+| Journal Entry | **Deposit Purchase Order** (penanda jurnal Return Deposit, read only) |
 
 **Pay Deposit** buka Payment Entry yang udah keisi: Pay ke supplier PO, **Paid Amount = sisa
 deposit** (boleh dikurangin, bayar sebagian), **Account Paid To = Vendor Deposit Account**,
@@ -859,8 +861,45 @@ punya baris References, jadi gak nongol di Connections standar PO — makanya di
 (filter `custom_deposit_purchase_order`). Jadi dari PO langsung ketahuan depositnya udah kebayar atau
 belum, sekalian bisa loncat ke pembayarannya.
 
-**Pengembalian deposit** (penuh atau sebagian) dicatat **manual**, mis. Payment Entry Receive dari
-supplier dengan Account Paid From = akun deposit — gak ngubah Deposit Paid di PO.
+**Return Deposit** — deposit yang gak kepakai semua dibalikin (penuh atau sebagian). Akun deposit bukan
+akun hutang, jadi gak bisa dialokasiin langsung di Purchase Invoice; makanya tombol **Return Deposit** di
+PO bikin **draft Journal Entry** (langsung dibuka, dicek dulu baru disubmit). Dialognya: **Amount**
+(default sisa deposit = Deposit Paid − Deposit Returned), **Return To**, akun / invoice-nya, **Posting Date**.
+
+| Return To | Kapan | Jurnal |
+| --- | --- | --- |
+| **Bank / Cash** | supplier transfer balik | Dr Bank / Kas (pilih akun; default akun bank default Company) / Cr Vendor Deposit Account (party supplier). Bank → *Bank Entry* (Reference No = nomor PO, bisa diganti no. transfer), Kas → *Cash Entry* |
+| **Purchase Invoice** | dipotong dari tagihan supplier | Dr Hutang supplier (akun `credit_to` PI, party supplier, **reference ke PI-nya**) / Cr Vendor Deposit Account. Outstanding PI-nya berkurang sebesar deposit yang dipotong |
+
+Pilihan PI cuma invoice supplier PO itu yang submitted, bukan retur, dan masih ada outstanding; nominalnya
+gak boleh lewat outstanding PI. Akun bank/kas & hutang harus mata uang perusahaan. Kalau PO-nya masih
+punya draft Return Deposit, tombolnya buka draft itu (gak dibikin dobel).
+
+**Deposit Returned** = total kredit akun deposit di Journal Entry submitted yang nyimpen nomor PO-nya,
+dihitung ulang tiap jurnalnya disubmit / dibatalin. **Penjaga:** total yang dibalikin gak boleh lewat
+Deposit Paid (dicek juga kalau jurnalnya dibikin / diedit manual), baris akun deposit harus party supplier
+PO-nya, PE deposit gak bisa dibatalin kalau sisa yang dibayar jadi lebih kecil dari yang udah dibalikin
+(batalin jurnal Return Deposit-nya dulu). Kalau ada yang dibalikin, di form PO muncul indikator ungu
+**Deposit Returned / Deposit Partly Returned** + nomor JE-nya (bisa diklik).
+
+Pengembalian lama yang dulu dicatat manual (Payment Entry Receive dari akun deposit) gak kebaca sebagai
+Deposit Returned — gak nyimpen nomor PO.
+
+**Deposit Status** (`custom_deposit_status`, read only, **kolom di list view** + filter standar PO,
+berwarna):
+
+| Status | Kapan |
+| --- | --- |
+| *(kosong)* | PO tanpa deposit |
+| **Unpaid** (oranye) | Deposit Amount diisi, belum ada yang dibayar |
+| **Partly Paid** (biru) | dibayar sebagian |
+| **Paid** (hijau) | Deposit Paid = Deposit Amount |
+| **Partly Returned** (ungu) | sebagian deposit yang dibayar udah dibalikin |
+| **Returned** (abu-abu) | semua deposit yang dibayar udah dibalikin |
+
+Dihitung dari Deposit Amount / Paid / Returned (`get_status`) tiap PO disimpan dan tiap PE / JE deposit
+disubmit / dibatalin. PO lama diisi lewat patch `set_deposit_status`. Warna di list view:
+`public/js/purchase_order_list.js`.
 
 **Book Advance Payments in Separate Party Account** (setting Company): kalau nyala, ERPNext nimpa akun
 party Payment Entry ke akun uang muka waktu validate (`set_liability_account`). Payment Entry yang
@@ -869,6 +908,11 @@ baik bayar deposit maupun pengembaliannya. Payment Entry lain tetap ke akun uang
 
 Dites (rollback): PO deposit 1jt → bayar 600rb → PE kedua keisi 400rb (bayar 500rb ditolak) → lunas,
 tombol ditolak → cancel PE kedua, Deposit Paid balik 600rb; Advance Paid PO tetap 0.
+
+Return Deposit dites (rollback): deposit 1.000 dibayar (**Paid**) → balik 300 ke Kas Besar (Cash Entry,
+**Partly Returned**) → potong 400 dari PI yang outstanding-nya 400 (outstanding jadi 0) → JE manual 500
+ditolak (total 1.200 > 1.000), cancel PE ditolak → balik 300 lagi (**Returned**, tombol ditolak) → cancel
+JE satu-satu: status mundur, outstanding PI balik 400 → cancel PE (**Unpaid**).
 
 Implementasi: `vic_addon/vic/vendor_deposit.py`, `vic_addon/public/js/vendor_deposit.js`.
 

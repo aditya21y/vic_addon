@@ -19,7 +19,7 @@ REQUIRED_FIELDS = (
 
 
 def execute():
-	ensure_custom_fields()
+	ensure_custom_fields(REQUIRED_FIELDS)
 
 	from vic_addon.vic.ppn_tertunda import refresh_status
 
@@ -29,17 +29,17 @@ def execute():
 		refresh_status(name)
 
 
-def ensure_custom_fields():
+def ensure_custom_fields(names):
+	"""Custom field dari fixtures dibikin duluan kalau belum ada (dipakai patch lain juga)."""
 	path = frappe.get_app_path("vic_addon", "fixtures", "custom_field.json")
 	with open(path) as f:
 		records = {row["name"]: row for row in json.load(f)}
 
-	for name in REQUIRED_FIELDS:
+	for name in names:
 		if frappe.db.exists("Custom Field", name):
 			continue
 		record = dict(records[name])
 		for key in ("modified", "creation", "owner", "modified_by"):
 			record.pop(key, None)
 		frappe.get_doc(record).insert(ignore_permissions=True)
-
-	frappe.clear_cache(doctype="Purchase Invoice")
+		frappe.clear_cache(doctype=record["dt"])
