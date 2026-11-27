@@ -17,16 +17,14 @@ Tanpa PPN/PPh.
 **Deposit Paid** di PO = total Payment Entry deposit yang submitted, dihitung ulang tiap Payment
 Entry-nya disubmit / dibatalin.
 
-**Return Deposit** (penuh / sebagian) lewat tombol di PO, bikin **draft Journal Entry** yang ngredit
-akun deposit (party supplier). Lawannya salah satu:
+**Return Deposit** (penuh / sebagian) lewat tombol di PO, bikin **draft Journal Entry** - supplier
+transfer balik ke bank / kas:
 
-	Bank / Cash      : Dr Bank / Kas                                 <- supplier transfer balik
-	Purchase Invoice : Dr Hutang supplier (reference ke PI-nya)      <- dipotong dari tagihan PI
+	Dr  Bank / Kas
+	Cr  Vendor Deposit Account (party supplier)
 
-Akun deposit bukan akun hutang, jadi gak bisa dialokasiin langsung di PI - makanya lewat jurnal yang
-nge-debit hutang dengan reference ke PI itu (outstanding PI-nya berkurang). Jurnalnya nyimpen nomor PO
-(`custom_deposit_purchase_order`); **Deposit Returned** di PO = total kredit akun deposit di jurnal
-submitted itu, dihitung ulang tiap jurnalnya disubmit / dibatalin.
+Jurnalnya nyimpen nomor PO (`custom_deposit_purchase_order`); **Deposit Returned** di PO = total kredit
+akun deposit di jurnal submitted itu, dihitung ulang tiap jurnalnya disubmit / dibatalin.
 
 **Deposit Status** (list view PO): Unpaid / Partly Paid / Paid / Partly Returned / Returned, dihitung
 dari tiga angka itu (`get_status`). PO tanpa deposit statusnya kosong.
@@ -53,10 +51,6 @@ PARTLY_PAID = "Partly Paid"
 PAID = "Paid"
 PARTLY_RETURNED = "Partly Returned"
 RETURNED = "Returned"
-
-# Return Deposit: lawan akun deposit di jurnalnya
-RETURN_TO_BANK = "Bank / Cash"
-RETURN_TO_INVOICE = "Purchase Invoice"
 
 
 class VICPaymentEntry(PaymentEntry):
@@ -297,7 +291,7 @@ def validate_deposit_amount(doc, method=None):
 
 
 @frappe.whitelist()
-def make_deposit_return(purchase_order, amount, return_to, account=None, purchase_invoice=None, posting_date=None):
+def make_deposit_return(purchase_order, amount, account, posting_date=None):
 	"""Draft Journal Entry pengembalian deposit, balikin namanya.
 
 	Kalau PO-nya masih punya draft Return Deposit, draft itu yang dibalikin - gak dibikin dobel.
@@ -310,13 +304,13 @@ def make_deposit_return(purchase_order, amount, return_to, account=None, purchas
 	if existing:
 		return {"journal_entry": existing, "existing": 1}
 
-	entry = build_deposit_return(order, flt(amount), return_to, account, purchase_invoice, posting_date)
+	entry = build_deposit_return(order, flt(amount), account, posting_date)
 	entry.insert()
 
 	return {"journal_entry": entry.name, "existing": 0}
 
 
-def build_deposit_return(order, amount, return_to, account=None, purchase_invoice=None, posting_date=None):
+def build_deposit_return(order, amount, account, posting_date=None):
 	if order.docstatus != 1:
 		frappe.throw(_("Submit the Purchase Order first."))
 
@@ -340,44 +334,22 @@ def build_deposit_return(order, amount, return_to, account=None, purchase_invoic
 	entry.posting_date = posting_date or today()
 	entry.set(PO_FIELD, order.name)
 
-	if return_to == RETURN_TO_BANK:
-		account_type = frappe.get_cached_value("Account", account, "account_type") if account else None
-		if account_type not in ("Bank", "Cash"):
-			frappe.throw(_("Select a Bank or Cash account."), title=_("Vendor Deposit"))
-		check_company_currency(account, currency)
-
-		entry.voucher_type = "Bank Entry" if account_type == "Bank" else "Cash Entry"
-		if account_type == "Bank":
-			# Bank Entry wajib Reference No & Date - diisi nomor PO, bisa diganti no. transfer
-			entry.cheque_no = order.name
-			entry.cheque_date = entry.posting_date
-		entry.append("accounts", {"account": account, "debit_in_account_currency": amount, **common})
-		entry.user_remark = _("Return Deposit Purchase Order {0} ({1})").format(order.name, order.supplier_name)
-
-	elif return_to == RETURN_TO_INVOICE:
-		invoice = get_return_invoice(order, purchase_invoice, amount)
-		check_company_currency(invoice.credit_to, currency)
-
-		entry.voucher_type = "Journal Entry"
-		entry.append(
-			"accounts",
-			{
-				"account": invoice.credit_to,
-				"party_type": "Supplier",
-				"party": order.supplier,
-				"debit_in_account_currency": amount,
-				"reference_type": "Purchase Invoice",
-				"reference_name": invoice.name,
-				**common,
-			},
-		)
-		entry.user_remark = _("Return Deposit Purchase Order {0} dipotong dari tagihan {1}").format(
-			order.name, invoice.bill_no or invoice.name
+	account_type = frappe.get_cached_value("Account", account, "account_type") if account else None
+	if account_type not in ("Bank", "Cash"):
+		frappe.throw(_("Select a Bank or Cash account."), title=_("Vendor Deposit"))
+	if frappe.get_cached_value("Account", account, "account_currency") != currency:
+		frappe.throw(
+			_("Account {0} must be in company currency {1}.").format(frappe.bold(account), currency),
+			title=_("Vendor Deposit"),
 		)
 
-	else:
-		frappe.throw(_("Choose where the deposit is returned to."), title=_("Vendor Deposit"))
-
+	entry.voucher_type = "Bank Entry" if account_type == "Bank" else "Cash Entry"
+	if account_type == "Bank":
+		# Bank Entry wajib Reference No & Date - diisi nomor PO, bisa diganti no. transfer
+		entry.cheque_no = order.name
+		entry.cheque_date = entry.posting_date
+	entry.user_remark = _("Return Deposit Purchase Order {0} ({1})").format(order.name, order.supplier_name)
+	entry.append("accounts", {"account": account, "debit_in_account_currency": amount, **common})
 	entry.append(
 		"accounts",
 		{
@@ -390,48 +362,6 @@ def build_deposit_return(order, amount, return_to, account=None, purchase_invoic
 		},
 	)
 	return entry
-
-
-def get_return_invoice(order, purchase_invoice, amount):
-	"""Purchase Invoice tempat deposit dipotong: supplier & company sama, submitted, outstanding cukup."""
-	if not purchase_invoice:
-		frappe.throw(_("Select the Purchase Invoice to deduct the deposit from."), title=_("Vendor Deposit"))
-
-	invoice = frappe.db.get_value(
-		"Purchase Invoice",
-		purchase_invoice,
-		["name", "supplier", "company", "docstatus", "credit_to", "outstanding_amount", "bill_no", "is_return"],
-		as_dict=True,
-	)
-	if (
-		not invoice
-		or invoice.docstatus != 1
-		or invoice.is_return
-		or invoice.supplier != order.supplier
-		or invoice.company != order.company
-	):
-		frappe.throw(
-			_("Purchase Invoice {0} must be a submitted invoice of supplier {1}.").format(
-				purchase_invoice, frappe.bold(order.supplier)
-			),
-			title=_("Vendor Deposit"),
-		)
-	if amount > flt(invoice.outstanding_amount) + TOLERANCE:
-		frappe.throw(
-			_("Return amount is more than the outstanding of {0} ({1}).").format(
-				invoice.name, frappe.format(invoice.outstanding_amount, {"fieldtype": "Currency"})
-			),
-			title=_("Vendor Deposit"),
-		)
-	return invoice
-
-
-def check_company_currency(account, currency):
-	if frappe.get_cached_value("Account", account, "account_currency") != currency:
-		frappe.throw(
-			_("Account {0} must be in company currency {1}.").format(frappe.bold(account), currency),
-			title=_("Vendor Deposit"),
-		)
 
 
 def validate_deposit_return(doc, method=None):

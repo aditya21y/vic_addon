@@ -99,9 +99,7 @@ function add_linked_indicator(frm, label, color, doctype, rows) {
 		});
 }
 
-// Return Deposit: draft Journal Entry yang ngredit akun deposit. Lawannya Bank / Kas (supplier
-// transfer balik) atau hutang ke Purchase Invoice supplier ini (dipotong dari tagihan) - akun deposit
-// bukan akun hutang, jadi gak bisa dialokasiin langsung di PI.
+// Return Deposit: draft Journal Entry Dr Bank / Kas (supplier transfer balik) / Cr akun deposit.
 function return_deposit(frm) {
 	const remaining = flt(frm.doc.custom_deposit_paid) - flt(frm.doc.custom_deposit_returned);
 	const dialog = new frappe.ui.Dialog({
@@ -117,54 +115,14 @@ function return_deposit(frm) {
 				description: __("Remaining deposit: {0}", [format_currency(remaining, frm.doc.currency)]),
 			},
 			{
-				fieldtype: "Select",
-				fieldname: "return_to",
-				label: __("Return To"),
-				options: ["Bank / Cash", "Purchase Invoice"],
-				default: "Bank / Cash",
-				reqd: 1,
-				description: __("Bank / Cash: the supplier transfers it back. Purchase Invoice: deducted from the supplier's invoice."),
-			},
-			{
 				fieldtype: "Link",
 				fieldname: "account",
 				label: __("Bank / Cash Account"),
 				options: "Account",
-				depends_on: "eval:doc.return_to === 'Bank / Cash'",
-				mandatory_depends_on: "eval:doc.return_to === 'Bank / Cash'",
+				reqd: 1,
 				get_query: () => ({
 					filters: { company: frm.doc.company, is_group: 0, account_type: ["in", ["Bank", "Cash"]] },
 				}),
-			},
-			{
-				fieldtype: "Link",
-				fieldname: "purchase_invoice",
-				label: __("Purchase Invoice"),
-				options: "Purchase Invoice",
-				depends_on: "eval:doc.return_to === 'Purchase Invoice'",
-				mandatory_depends_on: "eval:doc.return_to === 'Purchase Invoice'",
-				get_query: () => ({
-					filters: {
-						company: frm.doc.company,
-						supplier: frm.doc.supplier,
-						docstatus: 1,
-						is_return: 0,
-						outstanding_amount: [">", 0],
-					},
-				}),
-				onchange() {
-					const invoice = dialog.get_value("purchase_invoice");
-					const field = dialog.get_field("purchase_invoice");
-					if (!invoice) {
-						field.set_description("");
-						return;
-					}
-					frappe.db.get_value("Purchase Invoice", invoice, "outstanding_amount").then(({ message }) => {
-						field.set_description(
-							__("Outstanding: {0}", [format_currency((message || {}).outstanding_amount, frm.doc.currency)])
-						);
-					});
-				},
 			},
 			{
 				fieldtype: "Date",

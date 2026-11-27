@@ -861,19 +861,19 @@ punya baris References, jadi gak nongol di Connections standar PO — makanya di
 (filter `custom_deposit_purchase_order`). Jadi dari PO langsung ketahuan depositnya udah kebayar atau
 belum, sekalian bisa loncat ke pembayarannya.
 
-**Return Deposit** — deposit yang gak kepakai semua dibalikin (penuh atau sebagian). Akun deposit bukan
-akun hutang, jadi gak bisa dialokasiin langsung di Purchase Invoice; makanya tombol **Return Deposit** di
-PO bikin **draft Journal Entry** (langsung dibuka, dicek dulu baru disubmit). Dialognya: **Amount**
-(default sisa deposit = Deposit Paid − Deposit Returned), **Return To**, akun / invoice-nya, **Posting Date**.
+**Return Deposit** — deposit yang gak kepakai semua dibalikin (penuh atau sebagian), supplier transfer
+balik ke bank / kas. Tombol **Return Deposit** di PO bikin **draft Journal Entry** (langsung dibuka, dicek
+dulu baru disubmit). Dialognya: **Amount** (default sisa deposit = Deposit Paid − Deposit Returned),
+**Bank / Cash Account** (default akun bank default Company), **Posting Date**. Jurnalnya:
 
-| Return To | Kapan | Jurnal |
-| --- | --- | --- |
-| **Bank / Cash** | supplier transfer balik | Dr Bank / Kas (pilih akun; default akun bank default Company) / Cr Vendor Deposit Account (party supplier). Bank → *Bank Entry* (Reference No = nomor PO, bisa diganti no. transfer), Kas → *Cash Entry* |
-| **Purchase Invoice** | dipotong dari tagihan supplier | Dr Hutang supplier (akun `credit_to` PI, party supplier, **reference ke PI-nya**) / Cr Vendor Deposit Account. Outstanding PI-nya berkurang sebesar deposit yang dipotong |
+```
+DR  Bank / Kas                                    300.000
+CR  Vendor Deposit Account (party: supplier)              300.000
+```
 
-Pilihan PI cuma invoice supplier PO itu yang submitted, bukan retur, dan masih ada outstanding; nominalnya
-gak boleh lewat outstanding PI. Akun bank/kas & hutang harus mata uang perusahaan. Kalau PO-nya masih
-punya draft Return Deposit, tombolnya buka draft itu (gak dibikin dobel).
+Akun bank → *Bank Entry* (Reference No = nomor PO, bisa diganti no. transfer), akun kas → *Cash Entry*.
+Akunnya harus mata uang perusahaan. Kalau PO-nya masih punya draft Return Deposit, tombolnya buka draft
+itu (gak dibikin dobel).
 
 **Deposit Returned** = total kredit akun deposit di Journal Entry submitted yang nyimpen nomor PO-nya,
 dihitung ulang tiap jurnalnya disubmit / dibatalin. **Penjaga:** total yang dibalikin gak boleh lewat
@@ -910,9 +910,8 @@ Dites (rollback): PO deposit 1jt → bayar 600rb → PE kedua keisi 400rb (bayar
 tombol ditolak → cancel PE kedua, Deposit Paid balik 600rb; Advance Paid PO tetap 0.
 
 Return Deposit dites (rollback): deposit 1.000 dibayar (**Paid**) → balik 300 ke Kas Besar (Cash Entry,
-**Partly Returned**) → potong 400 dari PI yang outstanding-nya 400 (outstanding jadi 0) → JE manual 500
-ditolak (total 1.200 > 1.000), cancel PE ditolak → balik 300 lagi (**Returned**, tombol ditolak) → cancel
-JE satu-satu: status mundur, outstanding PI balik 400 → cancel PE (**Unpaid**).
+**Partly Returned**) → JE manual 800 ditolak (total 1.100 > 1.000), cancel PE ditolak → balik 700 lagi
+(**Returned**, tombol ditolak) → cancel JE satu-satu: status mundur → cancel PE (**Unpaid**).
 
 Implementasi: `vic_addon/vic/vendor_deposit.py`, `vic_addon/public/js/vendor_deposit.js`.
 
