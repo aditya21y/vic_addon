@@ -2726,6 +2726,35 @@ Catatan:
   dinyalain (default mati, jadi ambil tanggal hari ini). Kalau tetap mau pakai `.YY.`/`.MM.`
   di series lain, nyalain dulu opsi itu biar konsisten.
 
+#### Reason for Cancel (wajib alasan waktu cancel)
+
+Setiap dokumen transaksi yang dibatalin wajib ada alasannya. Alasannya disimpan di field
+**Reason for Cancel** (`custom_cancel_reason`, read only, cuma kelihatan setelah dokumen Cancelled,
+gak ikut ke-copy waktu amend) dan ditampilin juga sebagai banner merah di atas form.
+
+| Doctype | Cara isi |
+| --- | --- |
+| Inquiry (Request for Quotation), Supplier Quotation, Quotation, Sales Order, Advance Invoice (Payment Request), Purchase Order, Purchase Receipt, Purchase Invoice, Payment Entry, Delivery Note, Sales Invoice | Klik **Cancel** → muncul dialog **Reason for Cancel** (wajib diisi) → **Cancel Document**. Dialog ini gantiin konfirmasi "Permanently Cancel?" bawaan |
+| Bulk Cancel di list view (doctype yang sama) | Satu dialog alasan buat semua dokumen yang dicentang |
+| Dokumen terhubung yang ikut dibatalin lewat **Cancel All** | Otomatis: `Ikut dibatalkan bersama <doctype> <nomor>: <alasan>` |
+| Dokumen yang dibatalin otomatis sama sistem (mis. PR dropship waktu DN-nya dibatalin) | Otomatis, format sama kayak di atas |
+| Project | Gak ada tombol cancel; field Reason for Cancel muncul dan **wajib** diisi waktu Status diganti jadi **Cancelled** |
+
+RFQ (Opportunity) dan Costing gak ikut: dua-duanya bukan dokumen submit jadi gak bisa di-cancel
+(RFQ yang gak jadi pakai **Lost** + Lost Reason bawaan).
+
+Cara kerja (`vic_addon/vic/cancel_reason.py` + `public/js/cancel_reason.js`):
+
+- Dialog ngirim alasan ke `set_cancel_reason`, dititip di cache per user + dokumen (1 jam). Baru
+  ditulis ke dokumen di `before_cancel` waktu cancel-nya jalan - jadi kalau cancel-nya gagal kena
+  validasi, dokumen yang masih submitted gak ikut ketulis alasan.
+- `before_cancel` nolak cancel tanpa alasan (termasuk lewat API). Patch / migrate / install / test
+  dikecualiin.
+- Kode yang perlu batalin dokumen tanpa dialog bisa set `doc.flags.cancel_reason = "..."` sebelum
+  `doc.cancel()`.
+- Nambah doctype: tambahin ke `DOCTYPES` di `cancel_reason.py` **dan** `cancel_reason.js`, terus
+  bikin custom field `custom_cancel_reason`-nya di fixtures.
+
 ### Contributing
 
 This app uses `pre-commit` for code formatting and linting. Please [install pre-commit](https://pre-commit.com/#installation) and enable it for this repository:

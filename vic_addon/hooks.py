@@ -1,3 +1,4 @@
+from vic_addon.vic.cancel_reason import DOCTYPES as CANCEL_REASON_DOCTYPES
 from vic_addon.vic.dpp_nilai_lain import DPP_NILAI_LAIN_DOCTYPES
 from vic_addon.vic.item_header import ITEM_HEADER_DOCTYPES
 from vic_addon.vic.naming import NAMING_DOCTYPES
@@ -44,7 +45,11 @@ fixtures = [
 # app_include_css = "/assets/vic_addon/css/vic_addon.css"
 # app_include_js = "/assets/vic_addon/js/vic_addon.js"
 # badge angka notifikasi belum dibaca + pop-up & suara notifikasi baru (sidebar desk)
-app_include_js = ["/assets/vic_addon/js/notification_badge.js"]
+# dialog Reason for Cancel sebelum dokumen transaksi dibatalin (form & bulk list view)
+app_include_js = [
+	"/assets/vic_addon/js/notification_badge.js",
+	"/assets/vic_addon/js/cancel_reason.js",
+]
 
 # include js, css files in header of web template
 # web_include_css = "/assets/vic_addon/css/vic_addon.css"
@@ -517,6 +522,17 @@ doc_events["Purchase Invoice"].setdefault("before_submit", []).append(
 doc_events["Purchase Invoice"].setdefault("before_update_after_submit", []).append(
 	"vic_addon.vic.purchase_invoice.validate_supplier_invoice_after_submit"
 )
+
+# Reason for Cancel: dokumen transaksi gak bisa dibatalin tanpa alasan (lihat vic/cancel_reason.py);
+# dicek paling awal sebelum hook before_cancel lainnya
+for doctype in CANCEL_REASON_DOCTYPES:
+	events = doc_events.setdefault(doctype, {})
+	for event in ("before_cancel", "on_cancel"):
+		if isinstance(events.get(event), str):
+			events[event] = [events[event]]
+		events.setdefault(event, [])
+	events["before_cancel"].insert(0, "vic_addon.vic.cancel_reason.set_reason_on_cancel")
+	events["on_cancel"].append("vic_addon.vic.cancel_reason.clear_cancel_parent")
 
 # doc_events = {
 # 	"*": {
