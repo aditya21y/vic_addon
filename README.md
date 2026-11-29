@@ -1184,7 +1184,7 @@ Sumber datanya:
 | Kolom | Dari |
 | --- | --- |
 | NPWP | `tax_id` di Sales/Purchase Invoice (ketarik dari master Customer/Supplier) |
-| Faktur Pajak jual | field baru **Nomor Faktur Pajak** + **Tanggal Faktur Pajak** di Sales Invoice |
+| Faktur Pajak jual | field baru **Nomor Faktur Pajak** + **Tanggal Faktur Pajak** di Sales Invoice (bisa diisi/diubah setelah submit — nomor faktur biasanya baru keluar dari Coretax setelah invoice jadi) |
 | Faktur Pajak beli | `bill_no` + `bill_date` di Purchase Invoice |
 | DPP | `net_total` |
 | PPN | total baris pajak, **kecuali** baris PPh (`is_tax_withholding_account` atau `Deduct`) |
@@ -2145,7 +2145,7 @@ Conditions** PO (`terms`, dari template Terms), lalu di bawahnya **Penalty Claus
 kosong, baris Note gak dicetak.
 
 Di bawah Total Price selalu ada baris **PPN 11%** (persennya dari rate baris
-PPN; PO tanpa PPN tetap kecetak senilai 0, ngikut formulir — kecuali **Show VAT for WAPU** dicentang, lihat di bawah) — bukan deskripsi akun kayak "PPN
+PPN; PO tanpa PPN tetap kecetak senilai 0, ngikut formulir — PO gak punya Show VAT for WAPU, itu cuma di sisi jual) — bukan deskripsi akun kayak "PPN
 Masukan @ 11.0". Baris pajak lain (PPh, potongan) tetap dicetak pakai deskripsinya. Terbilang dari
 field `in_words` bawaan ERPNext, blok tanda
 tangan Supplier Approved + Director, dan baris warna salinan (Putih = Supplier, Merah =
@@ -2171,12 +2171,14 @@ maupun Grand Total. Tanda tangan *Best regards,* + **Sales Name** (kosong → na
 #### Show VAT for WAPU
 
 Checkbox **Show VAT for WAPU** (`custom_show_vat_for_wapu`, tab Taxes di sebelah Sales/Purchase
-Taxes and Charges Template, **bisa diubah setelah submit**) di **Quotation, Sales Order, Delivery
-Note, Sales Invoice, Purchase Order, Purchase Receipt**. Buat transaksi WAPU: PPN-nya dipungut
-pembeli, jadi tabel Taxes and Charges dikosongin — tapi di kertas PPN tetap harus kelihatan.
+Taxes and Charges Template, **bisa diubah setelah submit**) cuma di alur penjualan: **Quotation, Sales
+Order, Sales Invoice**. Buat transaksi WAPU: PPN-nya dipungut pembeli, jadi tabel Taxes and Charges
+dikosongin — tapi di kertas PPN tetap harus kelihatan. Di **Delivery Note, Purchase Order, dan Purchase
+Receipt** checkbox-nya udah dibuang (patch `drop_wapu_buying_dn`) — DO gak nyetak harga, dan VAT WAPU
+gak kepakai di pembelian; logika VAT WAPU di print Purchase Order (VIC) ikut dicopot.
 
 **Otomatis dari Tax Category.** Tax Category punya centangan **WAPU** (`custom_is_wapu`). Di **Sales
-Order, Delivery Note, dan Sales Invoice**, begitu Tax Category yang ditandai WAPU dipilih, Show VAT for
+Order dan Sales Invoice**, begitu Tax Category yang ditandai WAPU dipilih, Show VAT for
 WAPU langsung kecentang (dan dicentang lagi waktu disimpan) — lewat `fetch_from` +
 `fetch_if_empty` bawaan Frappe, gak ada kode. Cuma nyentang: centangan manual tanpa Tax Category WAPU
 tetap boleh dan gak ketimpa, dan ganti ke Tax Category non-WAPU **gak** ngelepas centangannya —
@@ -2188,16 +2190,13 @@ Kalau dicentang **dan** dokumennya gak punya baris PPN, print format nyetak:
 | --- | --- |
 | VAT 11 % / PPN 11% | Net Total × 11% |
 | GRAND TOTAL | Grand Total dokumen + VAT di atas |
-| in Words (PO) | terbilang dari Grand Total yang baru |
 
 Cuma di kertas — nilai dokumen, GL, dan outstanding gak berubah. Kalau tabel pajaknya **ada** baris
 PPN, centangan ini diabaikan dan baris PPN itu yang dicetak (biar gak dobel). Nama field-nya sama di
-semua doctype itu, jadi ikut kebawa lewat mapper bawaan (Quotation → SO → DN → SI, PO → PR).
+semua doctype itu, jadi ikut kebawa lewat mapper bawaan (Quotation → SO → SI).
 
-Yang beneran nyetak baru **Quotation (VIC)** (juga kalau dipasang di Sales Order) dan **Purchase
-Order (VIC)**. Sales Invoice dan Purchase Receipt belum punya print format VIC yang nyetak total
-harga (Kwitansi nyetak nilai tagihan, Goods Received gak ada harga) — checkbox-nya udah ada, tinggal
-dipakai begitu print format-nya dibikin.
+Yang nyetak: **Quotation (VIC)** (juga kalau dipasang di Sales Order), **Proforma Invoice** (SO) dan
+**Invoice (VIC)** (SI) — di dua yang terakhir PPN-nya 11% × Sub Total kalau gak ada baris PPN.
 
 #### Print Original Number (dokumen amend)
 
@@ -2480,7 +2479,7 @@ Grand Total 16.676.640, terbilang sama persis. Dengan DP 20%: Down Payment 3.004
 
 **Invoice (VIC)** (Sales Invoice) pakai formulir yang sama (`INV-09260155.pdf`): judul **INVOICE**, Date =
 Posting Date, kotak **Customer** (judulnya nempel di garis), **Payment Terms** = Due Date dikotakin +
-jumlah harinya dari Posting Date (mis. `18-Oct-2026  30 Days`), Tax No (NPWP customer), DO No. dari baris
+jumlah harinya dari Posting Date (mis. `18-Oct-2026  30 Days`), **Tax No = Nomor Faktur Pajak** invoice-nya (`custom_faktur_pajak_no`; kosong kalau belum diisi — bukan NPWP customer), DO No. dari baris
 item, PO No. Ringkasannya sama persis (`get_invoice_summary`), bedanya **DOWN PAYMENT** = DPP DP yang
 dibalik di invoice itu (kolom *Allocated* di tabel DP Allocations). Terbilangnya huruf besar + "ONLY".
 Implementasi: `get_sales_invoice_print` di `vic/print_utils.py`, template di `vic/print_format/invoice/`.

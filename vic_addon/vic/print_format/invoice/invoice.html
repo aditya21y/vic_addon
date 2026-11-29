@@ -4,7 +4,8 @@
     di Company. -#}
 {%- set pf = get_sales_invoice_print(doc) -%}
 {%- set currency = doc.currency -%}
-{%- set tax_no = doc.get("tax_id") or (frappe.db.get_value("Customer", doc.customer, "tax_id") if doc.customer else "") -%}
+{#- Tax No = Nomor Faktur Pajak invoice ini; belum diisi -> kosong (bukan NPWP customer) -#}
+{%- set tax_no = doc.get("custom_faktur_pajak_no") or "" -%}
 
 <style>
 	/* kotak customer di kiri; Payment Terms / Tax No / DO No di kanan */

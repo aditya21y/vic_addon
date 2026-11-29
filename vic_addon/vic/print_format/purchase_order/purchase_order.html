@@ -170,14 +170,12 @@
 		</tbody>
 	</table>
 
-	{#- WAPU: PPN dipungut pembeli, jadi tabel pajaknya kosong. Kalau Show VAT for WAPU dicentang,
-	    PPN 11% tetap dicetak (dihitung dari Net Total) dan ikut dijumlah ke Grand Total + terbilangnya
-	    di kertas - dokumennya sendiri gak berubah. Kalau ada baris PPN di tabel, yang dipakai baris itu. -#}
+	{#- Baris PPN = pajak yang nambah tagihan, bukan PPh/potongan. Show VAT for WAPU cuma ada di sisi
+	    jual (Quotation, SO, SI), jadi di PO gak ada VAT WAPU di kertas. -#}
 	{%- set vat_rows = doc.taxes | rejectattr("is_tax_withholding_account") | selectattr("add_deduct_tax", "ne", "Deduct") | list %}
-	{%- set wapu_vat = frappe.utils.flt((doc.net_total | float) * 0.11, 2) if (doc.get("custom_show_vat_for_wapu") and not vat_rows) else 0 %}
-	{#- Rounded Total kalau dipakai (lihat get_grand_total); VAT WAPU ikut dijumlah lalu dibulatin -#}
-	{%- set grand_total = get_grand_total(doc, (doc.grand_total | float) + wapu_vat) if wapu_vat else get_grand_total(doc) %}
-	{%- set in_words = frappe.utils.money_in_words(grand_total, doc.currency) if wapu_vat else doc.in_words %}
+	{#- Rounded Total kalau dipakai (lihat get_grand_total) -#}
+	{%- set grand_total = get_grand_total(doc) %}
+	{%- set in_words = doc.in_words %}
 	<table class="summary">
 		<tr>
 			<td class="words">
@@ -221,7 +219,7 @@
 					{%- else %}
 						<tr>
 							<td class="lbl">PPN 11%</td>
-							<td class="money">{{ frappe.utils.fmt_money(wapu_vat) }}</td>
+							<td class="money">{{ frappe.utils.fmt_money(0) }}</td>
 						</tr>
 					{%- endif %}
 					{%- for tax in other_rows %}
