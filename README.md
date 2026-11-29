@@ -683,49 +683,22 @@ Yang tetap dipertahanin: penanda `is_tax_withholding_account` dipakai di `advanc
 `dp_ppn.py`, dan report Arus Uang dan Barang supaya baris PPh bawaan ERPNext gak salah keitung
 sebagai PPN atau ikut dikurangin dari pajak invoice.
 
-#### PPN uang muka ditampung dulu, baru dipindah waktu DP kebayar
+#### PPN uang muka ditampung dulu (alur Advance Invoice) — udah dicabut
 
-Waktu bayar DP ke supplier, faktur pajaknya belum ada. Jadi PPN-nya belum boleh masuk PPN
-Masukan — ditampung dulu di akun sendiri, baru dipindah setelah pembayarannya jadi.
+> **Setting-nya udah dibuang.** Section **PPN Uang Muka (DP)** di Company (Enable PPN DP Pembelian /
+> Penjualan + COA penampungnya) dihapus lewat patch `drop_dp_ppn_settings`, karena alur Advance Invoice
+> udah gak dipakai — DP sekarang pakai Invoice DP (Item DP), dan PPN tertunda pembelian ditangani
+> **PPN Masukan Tertunda** di Purchase Invoice. Advance Invoice yang masih dibikin (dari Sales Order)
+> PPN-nya langsung ke akun aslinya, gak dialihin lagi.
 
-Dinyalain per company, di tab **Accounts** bagian **PPN Uang Muka (DP)**:
+Dulu: waktu Advance Invoice dibikin dari PO/SO, baris PPN-nya dialihin ke akun penampung (mis.
+`1152.003 - PPN MASUKKAN BELUM DITAGIH`) dan akun aslinya disimpan di baris yang sama (`Original Account
+Head`). Waktu Payment Entry DP-nya disubmit, Journal Entry otomatis mindahin saldonya ke akun asli
+(field `DP PPN Payment Entry`), dan ikut dibatalin kalau Payment Entry-nya dibatalin.
 
-| Field | Isi |
-| --- | --- |
-| Enable PPN DP Pembelian | centang buat nyalain sisi beli |
-| COA PPN DP Pembelian | akun penampung, mis. `1152.003 - PPN MASUKKAN BELUM DITAGIH` |
-| Enable PPN DP Penjualan | centang buat nyalain sisi jual |
-| COA PPN DP Penjualan | akun penampung sisi jual |
-
-Field akunnya cuma muncul (dan jadi wajib) kalau centangannya nyala, dan daftar akunnya
-kefilter ke akun milik company itu yang bukan akun induk.
-
-Jalannya:
-
-1. **DP Invoice dibikin dari PO/SO** — baris PPN yang ditarik dari dokumen referensi akunnya
-   diganti ke akun penampung. Akun aslinya disimpan di baris yang sama (`Original Account
-   Head`), jadi lawan jurnalnya nanti gak perlu ditebak.
-2. **Payment Entry** — baris pajaknya kebawa apa adanya, jadi jurnal DP-nya kena akun penampung.
-3. **Payment Entry disubmit** — Journal Entry otomatis mindahin saldonya ke akun asli:
-
-   ```
-   DR  PPN Masukan                          12.000
-   CR  PPN Masukan Belum Ditagih                    12.000
-   ```
-
-   Jurnalnya nyimpen nomor Payment Entry-nya (field `DP PPN Payment Entry`), dan ikut
-   **dibatalin otomatis** kalau Payment Entry-nya dibatalin.
-
-Arah jurnalnya ngikut jenis pembayaran: DP pembelian (`Pay`) nampung di sisi debit, jadi
-pemindahannya ngredit penampung; DP penjualan kebalikannya.
-
-**Yang dianggap baris PPN**: pajak yang *nambah* nilai bayar dan hitungannya persentase
-(`On Paid Amount`). PPh 23 kelewat karena dia motong (`Deduct`), begitu juga baris `Actual`
-kayak ongkos kirim.
-
-Pemindahannya bersandar ke jejak `Original Account Head` di barisnya, **bukan** ke centangan di
-Company. Jadi kalau centangannya dimatiin setelah DP kebayar, saldo yang terlanjur nyangkut di
-akun penampung tetap kepindah.
+**Yang masih jalan:** pemindahan saldo itu bersandar ke jejak `Original Account Head` di baris
+pajaknya, jadi Payment Entry dari Advance Invoice lama yang barisnya **udah terlanjur** dialihin tetap
+dibikinin jurnal pemindahan waktu submit — saldo penampungnya gak nyangkut.
 
 Implementasi: `vic_addon/vic/dp_ppn.py`.
 

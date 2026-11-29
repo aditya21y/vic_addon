@@ -1,78 +1,21 @@
-"""PPN atas uang muka: akunnya dialihkan dulu, terus dipindahin waktu DP-nya kebayar.
+"""PPN atas uang muka (alur Advance Invoice / Payment Request): sisa logika buat dokumen lama.
 
-Waktu bayar DP ke supplier, faktur pajaknya belum ada. Jadi PPN-nya gak boleh langsung masuk
-PPN Masukan - ditampung dulu di akun "PPN Masukan Belum Ditagih". Begitu pembayaran DP-nya
-disubmit, saldonya dipindah ke PPN Masukan lewat Journal Entry yang dibikin otomatis.
+Dulu PPN di Advance Invoice dialihin ke akun penampung "PPN Masukan Belum Ditagih" (setting
+*Enable PPN DP Pembelian / Penjualan* di Company), terus dipindah ke akun aslinya lewat Journal Entry
+waktu Payment Entry DP-nya disubmit. Alur Advance Invoice udah gak dipakai (DP pakai Invoice DP / Item
+DP) dan setting Company-nya udah dibuang (patch `drop_dp_ppn_settings`), jadi gak ada lagi PPN yang
+dialihin.
 
-Dua-duanya dinyalain per company (tab Accounts, bagian "PPN Uang Muka (DP)"): ada centangan
-buat sisi pembelian dan sisi penjualan, plus akun penampungnya masing-masing.
-
-Alur lengkapnya:
-
-1. DP Invoice (Payment Request) dibikin dari PO/SO. Baris PPN-nya ditarik dari dokumen
-   referensi, terus akunnya diganti ke akun penampung. Akun aslinya disimpan di baris yang
-   sama (`custom_original_account_head`) supaya gak perlu ditebak-tebak nanti.
-2. Baris pajak itu kebawa ke Payment Entry apa adanya, jadi jurnal DP-nya kena akun penampung.
-3. Payment Entry disubmit -> Journal Entry mindahin saldonya dari akun penampung ke akun asli.
-   Payment Entry dibatalin -> jurnalnya ikut dibatalin.
+Yang disisain cuma pemindahan saldonya: Payment Entry yang baris pajaknya *udah terlanjur* dialihin
+(nyimpen akun asli di `custom_original_account_head`) tetap dibikinin jurnal pemindahan waktu submit,
+dan jurnalnya ikut dibatalin kalau Payment Entry-nya dibatalin.
 """
 
 import frappe
 from frappe import _
 from frappe.utils import flt
 
-# jenis DP -> (field centangan, field akun) di Company
-COMPANY_SETTINGS = {
-	"Purchase": ("custom_enable_purchase_dp_ppn", "custom_purchase_dp_ppn_account"),
-	"Sales": ("custom_enable_sales_dp_ppn", "custom_sales_dp_ppn_account"),
-}
-
 ORIGINAL_ACCOUNT_FIELD = "custom_original_account_head"
-
-
-def get_holding_account(company, dp_type):
-	"""Akun penampung PPN uang muka, `None` kalau fiturnya gak dinyalain di company."""
-	setting = COMPANY_SETTINGS.get(dp_type)
-	if not (company and setting):
-		return None
-
-	enabled, account = frappe.db.get_value("Company", company, list(setting))
-
-	return account if enabled and account else None
-
-
-def is_vat_row(tax):
-	"""Baris PPN = pajak yang nambah nilai bayar dan hitungannya persentase.
-
-	PPh kebedain dua lapis: baris yang dibikin mesin PPh ERPNext ketandain
-	`is_tax_withholding_account`, dan PPh yang diketik tangan biasanya motong (`Deduct`).
-	Dua-duanya dilewat - arah Add/Deduct doang gak cukup, soalnya ERPNext maksa arah "Add" buat
-	PPh sisi customer. Baris `Actual` - ongkos kirim dan sejenisnya - juga kelewat, karena bukan
-	pajak yang perlu dipindah akunnya.
-	"""
-	if tax.get("is_tax_withholding_account"):
-		return False
-
-	return tax.get("charge_type") == "On Paid Amount" and tax.get("add_deduct_tax") != "Deduct"
-
-
-def redirect_vat_account(doc):
-	"""Alihin akun baris PPN di DP Invoice ke akun penampung company.
-
-	Dipanggil sekali waktu tabel pajaknya baru diisi dari dokumen referensi. Baris yang akunnya
-	udah pernah dialihin dilewat, jadi aman kalau kepanggil dua kali.
-	"""
-	account = get_holding_account(doc.company, doc.get("custom_dp_type"))
-	if not account:
-		return
-
-	for tax in doc.get("custom_taxes") or []:
-		if not is_vat_row(tax) or tax.get(ORIGINAL_ACCOUNT_FIELD):
-			continue
-
-		if tax.account_head and tax.account_head != account:
-			tax.set(ORIGINAL_ACCOUNT_FIELD, tax.account_head)
-			tax.account_head = account
 
 
 def make_vat_reclass_entry(doc, method=None):

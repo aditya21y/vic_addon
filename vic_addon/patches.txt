@@ -22,3 +22,4 @@ vic_addon.patches.drop_target_grand_total
 vic_addon.patches.drop_deposit_payment_entry_field
 vic_addon.patches.set_ppn_tertunda_status
 vic_addon.patches.set_deposit_status
+vic_addon.patches.drop_dp_ppn_settings

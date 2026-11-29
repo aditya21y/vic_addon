@@ -11,7 +11,6 @@ import frappe
 from frappe import _
 from frappe.utils import flt
 
-from vic_addon.vic.dp_ppn import redirect_vat_account
 
 # dokumen referensi -> jenis DP
 DP_TYPE_BY_REFERENCE = {
@@ -191,8 +190,6 @@ def set_taxes_from_reference(doc, reference):
 
 		doc.append("custom_taxes", row)
 
-	# PPN uang muka ditampung dulu di akun sendiri kalau company-nya nyalain
-	redirect_vat_account(doc)
 
 
 def get_reference_doc(doc):
