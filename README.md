@@ -1825,13 +1825,8 @@ Barang dropship lewat **gudang transit** (default dibikin otomatis `Dropship - {
 diganti lewat field *Dropship Warehouse* di Company): masuk lewat Purchase Receipt, keluar
 lewat Delivery Note di tanggal yang sama — saldo nol, tapi stock ledger & valuasi tetap kecatat.
 
-**Naming series kepisah** biar nomor dropship gak ganggu transaksi reguler, dan seriesnya
-dipilih otomatis dari tipe dokumen:
-
-| Dokumen | Reguler | Dropship |
-| --- | --- | --- |
-| Delivery Note | `MAT-DN-.YYMM.-` | `MAT-DN-DS-.YYMM.-` |
-| Purchase Receipt | `MAT-PRE-.YYMM.-` | `MAT-PRE-DS-.YYMM.-` |
+**Naming series sama kayak reguler** (`VDO-` / `VPL-`, satu counter) — lihat *Naming series VIC*
+di bawah. Dokumen dropship lama tetap pakai nomor `MAT-DN-DS-...` / `MAT-PRE-DS-...`-nya.
 
 **Checkbox dropship bawaan ERPNext disembunyiin** (`Delivered by Supplier` di Item, Sales Order
 Item, Sales Invoice Item, dan Packed Item), termasuk field `Supplier` bawaan di Sales Order Item
@@ -2383,7 +2378,7 @@ Dua print format kwitansi buat tagihan progress/pelunasan, sama-sama dari Sales 
 | **Kwitansi (Progress)** | berbingkai + logo: No. & Faktur No., Sudah Terima dari (+ nama project), Sejumlah Uang (terbilang), Untuk Pembayaran + SPP No./Tanggal + Periode Tanggal, rekening, `Rp. 17,760,000,000`, penandatangan + jabatan |
 
 Isian yang diketik user ada di tab baru **Kwitansi** di Sales Invoice — **semuanya bisa diisi setelah
-submit**: No. Kwitansi, Tanggal Kwitansi (kosong → tanggal invoice), **Telah Terima Dari** (kosong → nama
+submit**: No. Kwitansi (kosong → nomor invoice dengan prefix KWT, `JAR-11260001` → `KWT-11260001`), Tanggal Kwitansi (kosong → tanggal invoice), **Telah Terima Dari** (kosong → nama
 customer; dicetak di "Telah Terima Dari" / "Sudah Terima dari"), Nilai Kwitansi (kosong → total
 tagihan dikurangi DP yang dibalik & uang muka yang dialokasiin), Rekening Tujuan (Bank Account; default
 dari Company), Untuk Pembayaran, dan section *Detail Progress* (SPP/SPK No. & tanggal, periode dari–s/d).
@@ -2673,58 +2668,82 @@ Implementasi:
 - `vic_addon/public/js/dpp_nilai_lain.js` — update angkanya live di form
 - `vic_addon/fixtures/custom_field.json` — 10 custom field (2 per doctype)
 
-#### Naming series reset per bulan + amend suffix R
+#### Naming series VIC (reset bulanan / tahunan) + amend suffix R
 
-Variable naming series baru yang ambil bulan dari **field tanggal dokumennya sendiri**
-(bukan tanggal hari ini):
+Format nomor: `<PREFIX>-<MMYY><nomor urut>` → `VQ-11260001` (November 2026, nomor 1). Bulan & tahun
+diambil dari **tanggal dokumennya sendiri** (`posting_date` → `transaction_date` → `date`), bukan
+tanggal hari ini — backdate tetap masuk bulan yang bener.
 
-| Variable | Hasil | Contoh series |
-| --- | --- | --- |
-| `.YYMM.` | `2602` | `SAL-ORD-.YYMM.-` → `SAL-ORD-2602-00001` |
-| `.YYYYMM.` | `202602` | `SAL-ORD-.YYYYMM.-` → `SAL-ORD-202602-00001` |
+| Dokumen | Series | Retur | Reset counter |
+| --- | --- | --- | --- |
+| RFQ (Opportunity) | `VR-` | | Tahunan |
+| Inquiry (Request for Quotation) | `VI-` | | Tahunan |
+| Costing | `VC-` | | Tahunan |
+| Quotation | `VQ-` | | Tahunan |
+| Sales Order | `VPR-` | | Tahunan |
+| Purchase Order | `VPO-` | | Tahunan |
+| GR (Purchase Receipt, termasuk dropship) | `VPL-` | `RVPL-` | Tahunan |
+| DO (Delivery Note, termasuk dropship) | `VDO-` | `RVDO-` | Tahunan |
+| Sales Invoice (jurnal piutang) | `JAR-` | `RJAR-` | Tahunan |
+| Purchase Invoice (jurnal hutang) | `JAP-` | `RJAP-` | Bulanan |
+| Payment Entry Receive / Pay / Internal Transfer | `JCI-` / `JCO-` / `JIT-` | | Bulanan |
+| Journal Entry | `JV-` | | Bulanan |
 
-Acuan tanggalnya: `posting_date` → `transaction_date` → `date` (dipakai yang pertama ada di
-doctype tersebut). Jadi Delivery Note / Stock Entry ikut posting date, Sales Order /
-Purchase Order ikut transaction date.
-
-Karena bulan masuk ke prefix, counter di tabel `Series` kepisah per bulan:
+- **Series dipilih otomatis** waktu dokumen dibuat (hook `before_naming`): retur dapat prefix `R`,
+  Payment Entry ngikut Payment Type. User gak perlu milih.
+- **Reset bulanan**: nomor balik ke 1 tiap ganti bulan (`JAP-11260012` → `JAP-12260001`).
+- **Reset tahunan**: bulannya tetap kecetak tapi nomornya nyambung setahun penuh, balik ke 1 di Januari:
 
 | Dokumen | Nomor |
 | --- | --- |
-| Sales Order, transaction date 2026-02-10 | SAL-ORD-2602-00001 |
-| Sales Order, transaction date 2026-02-20 | SAL-ORD-2602-00002 |
-| Sales Order, transaction date 2026-07-25 | SAL-ORD-**2607**-**00001** (reset) |
-| Sales Order backdate ke 2026-02-28 | SAL-ORD-2602-**00003** (lanjut nomor terakhir Feb) |
-| Delivery Note, posting date 2026-02-15 | MAT-DN-2602-00001 |
+| Quotation 15 Nov 2026 | `VQ-11260001` |
+| Quotation 20 Nov 2026 | `VQ-11260002` |
+| Quotation 1 Des 2026 | `VQ-12260003` (lanjut) |
+| Quotation backdate 5 Okt 2026 | `VQ-10260004` (tetap lanjut nomor tahun itu) |
+| Quotation 2 Jan 2027 | `VQ-01270001` (reset) |
+
+- **Print Sales Invoice**: nomor dokumen `JAR-...` dicetak `INV-...` di Invoice (VIC) & Delivery Order
+  (Invoice), dan `KWT-...` jadi No. Kwitansi (kalau field No. Kwitansi kosong). Retur: `RINV-...`.
+- **Jumlah digit** (default 4 → maks 9999 dokumen per series per bulan/tahun) diatur di
+  **VIC Naming Settings** → *Series Digits*. Disimpan → options + default naming_series semua doctype
+  di atas langsung ditulis ulang (`VQ-.MMYY.#####`). Nomor lanjut dari counter yang ada, cuma panjangnya
+  yang berubah. Tabel di form setting nampilin series yang aktif.
+- **Dokumen lama** tetap pakai nomor lamanya (`SAL-ORD-2611-00001`, `ACC-SINV-...`, dst).
+- Supplier Quotation, Material Request, Stock Entry, Stock Reconciliation, Loan Memo masih pakai series
+  lama `.YYMM.` (mis. `MAT-MR-2611-00001`, reset bulanan).
 
 Dokumen amend pakai suffix `R`, bukan `-1` bawaan ERPNext:
 
 ```
-SAL-ORD-2602-00001  ->  SAL-ORD-2602-00001R1  ->  SAL-ORD-2602-00001R2
+VQ-11260001  ->  VQ-11260001R1  ->  VQ-11260001R2
 ```
 
-Doctype yang dicover (Selling, Buying, Stock): Quotation, Sales Order, Delivery Note,
-Sales Invoice, Supplier Quotation, Purchase Order, Purchase Receipt, Purchase Invoice,
-Material Request, Stock Entry, Stock Reconciliation. Series lama (`.YYYY.-`) tetap
-disimpan sebagai opsi biar dokumen existing gak gagal validasi.
+Variable naming series yang tersedia (semuanya ikut tanggal dokumen):
 
-Implementasi:
+| Variable | Hasil |
+| --- | --- |
+| `.MMYY.` | `1126` |
+| `.YYMM.` | `2611` |
+| `.YYYYMM.` | `202611` |
 
-- `vic_addon/vic/naming.py` — variable `.YYMM.`, sinkronisasi counter, amend suffix R
-- `naming_series_variables` + `doc_events` (`before_naming`, `autoname`) di `hooks.py`
-- Property setter `naming_series` (options + default) per doctype di `vic_addon/fixtures/`
+Cara kerja / implementasi:
 
-Nambah doctype lain: tambahin ke `NAMING_DOCTYPES` di `vic_addon/vic/naming.py`, set
-seriesnya lewat **Document Naming Settings**, terus export ulang fixtures.
-
-Catatan:
-
-- Aturan amend (`Document Naming Settings` → `Default Naming` per doctype) di-set lewat hook
+- `vic_addon/vic/naming.py`:
+  - `VIC_SERIES` — prefix + jenis reset per doctype; `PAYMENT_ENTRY_PREFIX`, `RETURN_PREFIX`
+  - `set_naming_series` (pilih series), `sync_series_counter` (counter = nomor terakhir di bulan itu; buat
+    yang tahunan, nomor terakhir di semua bulan pada tahun itu), `set_amended_name` (suffix R)
+  - `apply_naming_series` — nulis property setter options + default naming_series; jalan di
+    `after_migrate` dan waktu VIC Naming Settings disimpan. Property setter-nya **bukan fixture** (gak
+    dikasih module) — sumbernya `VIC_SERIES`.
+- Counter di tabel `Series` kuncinya prefix sebelum nomor (`VQ-1126`), makanya bawaannya kepisah per bulan.
+  Reset tahunan dibikin dengan naikin counter bulan itu ke nomor terakhir setahun sebelum dinomorin.
+- Hook naming (`before_naming`, `autoname`) dipasang di paling bawah `doc_events` di `hooks.py`, biar
+  gak ketimpa `doc_events[doctype] = {...}` di tengah (dulu Material Request & Payment Entry sempat ketimpa).
+- Aturan amend (`Document Naming Settings` → `Default Naming` per doctype) di-set lewat
   `after_install` / `after_migrate`, karena Single doctype gak bisa jadi fixture.
-- `.YYMM.` selalu ikut tanggal dokumen. Beda sama variable bawaan `.YY.` / `.MM.` yang cuma
-  ikut posting date kalau **Global Defaults → Use Posting Datetime for Naming Documents**
-  dinyalain (default mati, jadi ambil tanggal hari ini). Kalau tetap mau pakai `.YY.`/`.MM.`
-  di series lain, nyalain dulu opsi itu biar konsisten.
+
+Nambah / ubah prefix: edit `VIC_SERIES` di `naming.py`, terus `bench migrate`. Jangan ubah series doctype
+di atas lewat Document Naming Settings — ketimpa lagi tiap migrate.
 
 #### Reason for Cancel (wajib alasan waktu cancel)
 

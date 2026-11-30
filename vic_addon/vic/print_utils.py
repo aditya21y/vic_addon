@@ -45,6 +45,25 @@ def get_print_name(doc):
 	return get_original_name(doc.doctype, doc.amended_from)
 
 
+def get_invoice_print_name(doc, prefix="INV"):
+	"""Nomor Sales Invoice versi print: `JAR-11260001` -> `INV-11260001` (Invoice) / `KWT-11260001`
+	(Kwitansi), retur `RJAR-...` -> `RINV-...`. Nomor lama (bukan series JAR) dicetak apa adanya."""
+	name = get_print_name(doc)
+	return swap_invoice_prefix(name, prefix) or name
+
+
+def swap_invoice_prefix(name, prefix):
+	"""Ganti prefix series Sales Invoice (`JAR`) di nomor dokumen; None kalau bukan series itu."""
+	from vic_addon.vic.naming import RETURN_PREFIX, VIC_SERIES
+
+	source = VIC_SERIES["Sales Invoice"][0] + "-"
+	for lead in (RETURN_PREFIX, ""):
+		if (name or "").startswith(lead + source):
+			return f"{lead}{prefix}-{name[len(lead + source):]}"
+
+	return None
+
+
 def get_print_names(doctype, names):
 	"""Versi `get_print_name` buat nomor dokumen lain yang ikut dicetak (No. DO, No. PO, dst.) -
 	tiap dokumen ngikut centangan *Print Original Number*-nya sendiri. Urutan & duplikat dijaga."""
@@ -214,14 +233,15 @@ def get_kwitansi(doc):
 	spp_no, spp_date = get_spp(doc)
 
 	return frappe._dict(
-		no=doc.get("custom_kwitansi_no") or "",
+		# kosong -> nomor invoice-nya dengan prefix KWT (JAR-11260001 -> KWT-11260001)
+		no=doc.get("custom_kwitansi_no") or swap_invoice_prefix(get_print_name(doc), "KWT") or "",
 		date=doc.get("custom_kwitansi_date") or doc.posting_date,
 		city=company.get("custom_kwitansi_city") or "Jakarta",
 		amount=amount,
 		received_from=(doc.get("custom_kwitansi_received_from") or "").strip() or doc.customer_name or doc.customer,
 		project=project,
 		payment_for=(doc.get("custom_kwitansi_payment_for") or "").strip(),
-		invoice_no=get_print_name(doc),
+		invoice_no=get_invoice_print_name(doc),
 		delivery_notes=get_print_names("Delivery Note", delivery_notes),
 		faktur_no=doc.get("custom_faktur_pajak_no") or "",
 		spp_no=spp_no or "",
@@ -593,7 +613,7 @@ def get_invoice_delivery_order(doc):
 	# key-nya `rows`, bukan `items`: di Jinja `dlv.items` kebaca method dict.items, bukan isinya
 	return frappe._dict(
 		rows=items,
-		do_no=", ".join(get_print_names("Delivery Note", delivery_notes)) or get_print_name(doc),
+		do_no=", ".join(get_print_names("Delivery Note", delivery_notes)) or get_invoice_print_name(doc),
 		date=delivery_note.get("custom_print_format_date") or delivery_note.get("posting_date") or doc.posting_date,
 		vehicle_no=delivery_note.get("vehicle_no") or "",
 		delivered_to=delivery_note.get("custom_delivered_to") or "",

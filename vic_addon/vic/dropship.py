@@ -28,12 +28,6 @@ DROPSHIP = "Dropship"
 REGULER = "Reguler"
 MIXED = "Mixed"
 
-# dokumen dropship pakai seri nomor sendiri biar gak ganggu penomoran transaksi reguler
-DROPSHIP_NAMING_SERIES = {
-	"Delivery Note": "MAT-DN-DS-.YYMM.-",
-	"Purchase Receipt": "MAT-PRE-DS-.YYMM.-",
-}
-
 
 def set_transaction_type(doc, method=None):
 	"""Ringkasan tipe di header, diambil dari tipe baris itemnya."""
@@ -68,19 +62,6 @@ def clear_delivered_by_supplier(doc, method=None):
 		title=_("Dropship Uses Transaction Type"),
 		indicator="orange",
 	)
-
-
-def set_dropship_naming_series(doc, method=None):
-	"""Hook `before_naming`: dokumen dropship pakai naming series sendiri."""
-	series = DROPSHIP_NAMING_SERIES.get(doc.doctype)
-	if not series or doc.name or not doc.meta.get_field("naming_series"):
-		return
-
-	# tipe header belum dihitung waktu penamaan, jadi dihitung duluan di sini
-	set_transaction_type(doc)
-
-	if doc.custom_transaction_type == DROPSHIP:
-		doc.naming_series = series
 
 
 def stash_customer_shipping_address(doc, method=None):

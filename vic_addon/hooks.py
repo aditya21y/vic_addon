@@ -70,6 +70,7 @@ app_include_js = [
 # Variable tambahan buat naming series, bulannya ikut tanggal dokumen (bukan tanggal hari ini)
 
 naming_series_variables = {
+	"MMYY": "vic_addon.vic.naming.parse_mmyy",
 	"YYMM": "vic_addon.vic.naming.parse_yymm",
 	"YYYYMM": "vic_addon.vic.naming.parse_yyyymm",
 }
@@ -81,6 +82,8 @@ naming_series_variables = {
 
 after_install = [
 	"vic_addon.vic.naming.setup_amend_naming_rule",
+	# options + default naming_series VIC (VR-, VQ-, JAR-, ...) ikut VIC Naming Settings
+	"vic_addon.vic.naming.apply_naming_series",
 	"vic_addon.vic.labels.setup_document_labels",
 	# isi print format diambil dari file .html-nya (lihat vic/print_formats.py)
 	"vic_addon.vic.print_formats.sync_print_formats",
@@ -177,6 +180,8 @@ jinja = {
 		# nomor dokumen yang dicetak: nomor asli kalau "Print Original Number" dicentang (dokumen amend)
 		"vic_addon.vic.print_utils.get_print_name",
 		"vic_addon.vic.print_utils.get_print_names",
+		# nomor Sales Invoice versi print: JAR-... -> INV-... / KWT-...
+		"vic_addon.vic.print_utils.get_invoice_print_name",
 		# nama di bawah "Best regards," pada Inquiry - dipakai juga versi Excel-nya
 		"vic_addon.vic.print_utils.get_inquiry_signatory",
 		# kwitansi Sales Invoice: isian + terbilang & tanggal bahasa Indonesia
@@ -259,15 +264,9 @@ jinja = {
 # ---------------
 # Hook on document methods and events
 
-doc_events = {
-	doctype: {
-		# nomor diambil dari nomor terakhir di bulan dokumen (aman buat backdate & data import)
-		"before_naming": "vic_addon.vic.naming.sync_series_counter",
-		# dokumen amend pakai suffix R: SAL-ORD-2502-00001R1
-		"autoname": "vic_addon.vic.naming.set_amended_name",
-	}
-	for doctype in NAMING_DOCTYPES
-}
+# hook naming (before_naming + autoname) dipasang di paling bawah, biar gak ketimpa
+# doc_events[doctype] = {...} di tengah
+doc_events = {doctype: {} for doctype in NAMING_DOCTYPES}
 
 # status Costing ngikut ada/enggaknya Quotation yang nempel ke costing itu
 for event in ("on_update", "on_cancel", "after_delete"):
@@ -302,12 +301,6 @@ for doctype in ("Sales Order", "Purchase Order", "Delivery Note", "Purchase Rece
 # dropship bawaan ERPNext dimatiin, tipe pengiriman diambil dari field Transaction Type
 doc_events["Sales Order"]["validate"].append("vic_addon.vic.dropship.clear_delivered_by_supplier")
 
-for doctype in ("Delivery Note", "Purchase Receipt"):
-	# seri nomor dropship dipilih duluan, baru counternya disinkronin
-	doc_events[doctype]["before_naming"] = [
-		"vic_addon.vic.dropship.set_dropship_naming_series",
-		"vic_addon.vic.naming.sync_series_counter",
-	]
 
 # barang dropship keluar dari gudang transit, dan stoknya dimasukin dulu lewat
 # Purchase Receipt yang dibuat otomatis tepat sebelum Delivery Note disubmit
@@ -534,6 +527,20 @@ for doctype in CANCEL_REASON_DOCTYPES:
 	events["before_cancel"].insert(0, "vic_addon.vic.cancel_reason.set_reason_on_cancel")
 	events["on_cancel"].append("vic_addon.vic.cancel_reason.clear_cancel_parent")
 
+# Naming series (lihat vic/naming.py): series VIC dipilih otomatis (retur R..., PE ikut Payment Type),
+# counter disinkronin ke nomor terakhir di bulan / tahun dokumen, amend pakai suffix R (VQ-11260001R1)
+for doctype in NAMING_DOCTYPES:
+	events = doc_events.setdefault(doctype, {})
+	before_naming = events.get("before_naming") or []
+	if isinstance(before_naming, str):
+		before_naming = [before_naming]
+	events["before_naming"] = [
+		"vic_addon.vic.naming.set_naming_series",
+		"vic_addon.vic.naming.sync_series_counter",
+		*before_naming,
+	]
+	events["autoname"] = "vic_addon.vic.naming.set_amended_name"
+
 # doc_events = {
 # 	"*": {
 # 		"on_update": "method",
@@ -677,4 +684,3 @@ override_whitelisted_methods = {
 # ------------
 # List of apps whose translatable strings should be excluded from this app's translations.
 # ignore_translatable_strings_from = []
-

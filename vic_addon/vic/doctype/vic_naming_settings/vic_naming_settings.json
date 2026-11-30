@@ -1,0 +1,51 @@
+{
+ "actions": [],
+ "creation": "2026-12-01 10:00:00.000000",
+ "doctype": "DocType",
+ "editable_grid": 1,
+ "engine": "InnoDB",
+ "field_order": [
+  "series_digits",
+  "series_preview"
+ ],
+ "fields": [
+  {
+   "default": "4",
+   "description": "Jumlah digit nomor urut series VIC, contoh 4 -> VQ-11260001, 5 -> VQ-112600001. Diubah di tengah tahun: nomor tetap lanjut dari counter yang ada, cuma panjangnya yang berubah.",
+   "fieldname": "series_digits",
+   "fieldtype": "Int",
+   "label": "Series Digits",
+   "non_negative": 1,
+   "reqd": 1
+  },
+  {
+   "fieldname": "series_preview",
+   "fieldtype": "HTML",
+   "label": "Series"
+  }
+ ],
+ "index_web_pages_for_search": 1,
+ "issingle": 1,
+ "links": [],
+ "modified": "2026-12-01 10:00:00.000000",
+ "modified_by": "Administrator",
+ "module": "VIC",
+ "name": "VIC Naming Settings",
+ "owner": "Administrator",
+ "permissions": [
+  {
+   "create": 1,
+   "email": 1,
+   "print": 1,
+   "read": 1,
+   "role": "System Manager",
+   "share": 1,
+   "write": 1
+  }
+ ],
+ "row_format": "Dynamic",
+ "sort_field": "creation",
+ "sort_order": "DESC",
+ "states": [],
+ "track_changes": 1
+}
