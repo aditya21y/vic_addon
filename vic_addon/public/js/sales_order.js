@@ -550,6 +550,12 @@ function vic_parse_upload_value(df, value) {
 // wajib di browser dulu sebelum dokumennya dikirim. Server juga ngisi (fill_missing_item_fields).
 frappe.ui.form.on("Sales Order", {
 	validate(frm) {
+		// spasi di depan/belakang Item Code (copas dari Excel) bikin item-nya gak ketemu
+		(frm.doc.items || []).forEach((d) => {
+			if (typeof d.item_code === "string" && d.item_code !== d.item_code.trim()) {
+				d.item_code = d.item_code.trim();
+			}
+		});
 		const rows = (frm.doc.items || []).filter(
 			(d) => d.item_code && (!d.item_name || !d.description || !d.uom || !flt(d.conversion_factor))
 		);
@@ -571,6 +577,17 @@ frappe.ui.form.on("Sales Order", {
 			})
 			.then((r) => {
 				const missing = r.message || {};
+				if (missing.__not_found) {
+					frappe.validated = false;
+					frappe.msgprint({
+						title: __("Item Code not found"),
+						indicator: "red",
+						message:
+							__("These Item Codes do not exist in Item master. Create the Item or fix the code:") +
+							"<br>" +
+							missing.__not_found.map((c) => `<b>${frappe.utils.escape_html(c)}</b>`).join("<br>"),
+					});
+				}
 				rows.forEach((d) => {
 					const values = missing[d.name];
 					if (!values) return;

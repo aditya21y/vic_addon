@@ -660,6 +660,9 @@ def get_missing_item_values(rows):
 	"""
 	from erpnext.stock.get_item_details import get_conversion_factor
 
+	for r in rows:
+		if isinstance(r.get("item_code"), str):
+			r["item_code"] = r["item_code"].strip()
 	codes = list({r.get("item_code") for r in rows if r.get("item_code")})
 	if not codes:
 		return {}
@@ -693,6 +696,11 @@ def get_missing_item_values(rows):
 
 		if values:
 			result[r.get("name")] = values
+
+	# kode yang gak ada di master Item - dilaporin ke form biar pesannya jelas, bukan "Missing Fields"
+	not_found = sorted(c for c in codes if c not in items)
+	if not_found:
+		result["__not_found"] = not_found
 	return result
 
 
@@ -704,6 +712,9 @@ def get_missing_item_fields(rows):
 
 def fill_missing_item_fields(doc, method=None):
 	"""validate Sales Order: jaring kedua buat baris yang gak lewat form (import, API)."""
+	for d in doc.items:
+		if isinstance(d.item_code, str) and d.item_code != d.item_code.strip():
+			d.item_code = d.item_code.strip()
 	missing = get_missing_item_values([d.as_dict() for d in doc.items])
 	for d in doc.items:
 		if d.name in missing:
