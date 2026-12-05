@@ -46,9 +46,25 @@ fixtures = [
 # app_include_js = "/assets/vic_addon/js/vic_addon.js"
 # badge angka notifikasi belum dibaca + pop-up & suara notifikasi baru (sidebar desk)
 # dialog Reason for Cancel sebelum dokumen transaksi dibatalin (form & bulk list view)
+#
+# `?v=<hash isi file>`: prod di belakang Cloudflare yang nge-cache /assets setahun, dan file di sini
+# gak lewat bench build (gak dapet nama ber-hash). Tanpa versi, JS baru gak nyampe ke browser walau
+# udah di-pull. Hash-nya dihitung waktu hooks di-load -> abis git pull perlu restart + clear-cache.
+def _versioned_asset(path):
+	import hashlib
+	import os
+
+	try:
+		with open(os.path.join(os.path.dirname(__file__), "public", path), "rb") as f:
+			version = hashlib.md5(f.read()).hexdigest()[:10]
+	except OSError:
+		version = "0"
+	return f"/assets/vic_addon/{path}?v={version}"
+
+
 app_include_js = [
-	"/assets/vic_addon/js/notification_badge.js",
-	"/assets/vic_addon/js/cancel_reason.js",
+	_versioned_asset("js/notification_badge.js"),
+	_versioned_asset("js/cancel_reason.js"),
 ]
 
 # include js, css files in header of web template

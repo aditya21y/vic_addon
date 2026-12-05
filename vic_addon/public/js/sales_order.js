@@ -499,7 +499,9 @@ function vic_upload_items(frm) {
 				if (!row.some((v) => v)) return;
 				const d = {};
 				row.forEach((value, i) => {
-					const df = frappe.meta.get_docfield("Sales Order Item", fieldnames[i]);
+					// Excel sering nyisain spasi di depan/belakang (" PANEL-X ") -> Item Code gak ketemu
+					if (typeof value === "string") value = value.trim();
+					const df = frappe.meta.get_docfield("Sales Order Item", (fieldnames[i] || "").trim());
 					if (!df || value === "" || value === null || value === undefined) return;
 					d[df.fieldname] = vic_parse_upload_value(df, value);
 				});

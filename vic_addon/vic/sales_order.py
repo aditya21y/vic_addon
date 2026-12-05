@@ -631,12 +631,20 @@ def get_uploaded_item_details(doc, items):
 		frappe.throw(_("Not permitted"), frappe.PermissionError)
 
 	for row in items:
-		values = {k: v for k, v in row.items() if v not in (None, "")}
+		values = {k: v.strip() if isinstance(v, str) else v for k, v in row.items()}
+		values = {k: v for k, v in values.items() if v not in (None, "")}
 		if values.get("item_code"):
 			so.append("items", values)
 
 	if not so.items:
 		frappe.throw(_("No rows with Item Code found in the file."))
+
+	missing = sorted({d.item_code for d in so.items if not frappe.db.exists("Item", d.item_code)})
+	if missing:
+		frappe.throw(
+			_("Item Code not found:") + "<br>" + "<br>".join(frappe.bold(c) for c in missing),
+			title=_("Upload Items"),
+		)
 
 	so.set_missing_values()
 	so.calculate_taxes_and_totals()
