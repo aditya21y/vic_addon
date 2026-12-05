@@ -16,7 +16,9 @@
 </style>
 
 <div class="vic-pf">
-	{%- include "vic_addon/templates/print_formats/vic_letterhead.html" -%}
+	{#- Kop + judul + No./Date diulang di tiap halaman (lihat vic_page_header_start.html). Blok di
+	    bawahnya (Order To dst.) cuma di halaman pertama. -#}
+	{%- include "vic_addon/templates/print_formats/vic_page_header_start.html" -%}
 
 	<div class="title-wrap">
 		<div class="title-block">
@@ -35,6 +37,7 @@
 			</table>
 		</div>
 	</div>
+	{%- include "vic_addon/templates/print_formats/vic_page_header_end.html" -%}
 
 	<div class="po">
 		<span class="lbl">PO No.</span>: {{ purchase_orders | join(", ") if purchase_orders else "-" }}
@@ -92,5 +95,6 @@
 			<td class="role">Approved By</td>
 		</tr>
 	</table>
+	</td></tr></tbody></table>
 	{%- include "vic_addon/templates/print_formats/vic_footer.html" -%}
 </div>

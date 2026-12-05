@@ -128,6 +128,25 @@
 	.vic-pf .sign td { text-align: center; padding: 0 6px !important; }
 	.vic-pf .sign .role { padding-bottom: 58px; }
 	.vic-pf .note { margin-top: 12px; font-size: 10px; }
+	/* Kop (logo + alamat) + judul + No./Date diulang di tiap halaman (vic_page_header_start.html):
+	   bagian itu di <thead> tabel `.vic-page`, sisanya (Order To, item, tanda tangan) di <tbody>.
+	   Satu baris <tbody> itu isinya seluruh dokumen, jadi harus boleh kepotong antar halaman -
+	   CSS print bawaan Frappe ngasih `tr { page-break-inside: avoid }`, kalau dibiarin isinya
+	   kedorong utuh ke halaman 2 dan halaman 1 cuma kebagian kop. */
+	.vic-pf .vic-page { width: 100%; border-collapse: collapse; }
+	.vic-pf .vic-page > thead { display: table-header-group; }
+	.vic-pf .vic-page > thead > tr > td,
+	.vic-pf .vic-page > tbody > tr > td { padding: 0 !important; border: 0; vertical-align: top; }
+	.vic-pf .vic-page > tbody > tr { page-break-inside: auto !important; break-inside: auto !important; }
+	/* Blok header-nya sendiri: gak ikut ruang footer `.vic-pf` (padding bawah 14mm waktu print),
+	   cuma dikasih jarak dikit ke isi di bawahnya. Di PDF blok ini dirender terpisah sebagai
+	   header halaman (lihat vic_page_header_start.html). */
+	.vic-pf.vic-page-header { padding-bottom: 6px !important; }
+	/* Di PDF header dirender sebagai dokumen sendiri yang mulai persis di pinggir atas kertas (template
+	   header Frappe gak ngasih jarak), jadi dikasih jarak atas. Di print browser (header masih di
+	   dalam tabel `.vic-page`) gak perlu - halaman browser udah punya margin sendiri. */
+	.vic-pf.vic-page-header { padding-top: 8mm !important; }
+	.vic-page .vic-pf.vic-page-header { padding-top: 0 !important; }
 	/* Blok footer disembunyiin di layar biasa. Tempat dia yang bener itu margin bawah halaman,
 	   dan kalau dibiarin kelihatan dia cuma nemplok di bawah isi dokumen (nengah kalau isinya
 	   separuh halaman).

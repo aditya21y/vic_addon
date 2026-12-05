@@ -1,0 +1,55 @@
+{#-
+	Header yang diulang di TIAP halaman: kop (logo + alamat company) + judul + blok di bawah judul
+	(No. / Date). Blok setelahnya (Order To, Delivered To, Subject, ...) cuma di halaman pertama.
+
+	Pakai:
+		{%- include "vic_addon/templates/print_formats/vic_page_header_start.html" -%}
+		<div class="title-wrap"> ... judul + No./Date ... </div>
+		{%- include "vic_addon/templates/print_formats/vic_page_header_end.html" -%}
+		... isi dokumen ...
+		</td></tr></tbody></table>
+
+	Ada dua jalur cetak, dan dua-duanya dilayanin satu markup:
+
+	- Tombol Print (print browser): header ada di <thead> tabel `.vic-page` yang ngebungkus seluruh
+	  dokumen. Browser ngulang <thead> di tiap halaman tabelnya nyambung.
+	- PDF (wkhtmltopdf): Frappe nyabut div `#header-html` dari badan dokumen dan ngirimnya sebagai
+	  `--header-html`, jadi nempel di margin atas tiap halaman (halaman 1 juga). <thead>-nya jadi
+	  kosong, gak dobel. wkhtmltopdf gak bisa ngulang <thead> di sini (seluruh dokumen satu baris
+	  tabel), makanya PDF lewat jalur header ini.
+
+	Kop di-include dua kali: yang pertama cuma <style>-nya (vic_hide_letterhead), biar badan dokumen
+	tetap punya gaya waktu `#header-html` (yang juga bawa <style> kop) dicabut di PDF.
+
+	Tinggi margin atas PDF ditulis di `.print-format { margin-top }` - Frappe baca aturan itu jadi opsi
+	`--margin-top` wkhtmltopdf (header harus muat di situ). Aturan kedua nolin margin elemennya
+	sendiri, biar tampilan layar / print browser gak ikut kedorong; parser Frappe cuma ngambil
+	selector `.print-format` polos, jadi yang kedua gak kebaca sebagai opsi.
+-#}
+{%- set vic_hide_letterhead = True -%}
+{%- include "vic_addon/templates/print_formats/vic_letterhead.html" -%}
+<style>
+	.print-format { margin-top: {{ vic_header_margin if vic_header_margin is defined else 70 }}mm; }
+	body .print-format { margin-top: 0 !important; }
+	/* Di PDF tabel pembungkusnya gak dipakai (header udah lewat --header-html) - dibiarin jadi tabel,
+	   wkhtmltopdf suka nambahin halaman kosong di ujung. Penandanya `.vic-pdf-mode`: di layar / print
+	   browser dia masih bawa class `visible-pdf` (disembunyiin Frappe), di PDF class itu dicopot
+	   Frappe - jadi selector di bawah cuma kena di PDF. */
+	.vic-pdf-mode:not(.visible-pdf) + .vic-page,
+	.vic-pdf-mode:not(.visible-pdf) + .vic-page > tbody,
+	.vic-pdf-mode:not(.visible-pdf) + .vic-page > tbody > tr,
+	.vic-pdf-mode:not(.visible-pdf) + .vic-page > tbody > tr > td { display: block; width: auto; }
+	.vic-pdf-mode:not(.visible-pdf) + .vic-page > thead { display: none; }
+	/* Ruang buat footer di ujung dokumen (print browser) dipindah dari padding `.vic-pf` ke tabel ini,
+	   biar di PDF bisa dinolin - di PDF footer udah di margin bawah kertas, dan 14mm itu ditambah
+	   margin atas header bikin baris terakhir kedorong ke halaman kosong. */
+	@media print {
+		div.vic-pf { padding-bottom: 0; }
+		.vic-page { margin-bottom: 14mm; }
+	}
+	.vic-pdf-mode:not(.visible-pdf) + .vic-page { margin-bottom: 0 !important; }
+</style>
+<div class="vic-pdf-mode visible-pdf"></div>
+<table class="vic-page"><thead><tr><td><div id="header-html"><div class="vic-pf vic-page-header">
+{%- set vic_hide_letterhead = False -%}
+{%- include "vic_addon/templates/print_formats/vic_letterhead.html" -%}
