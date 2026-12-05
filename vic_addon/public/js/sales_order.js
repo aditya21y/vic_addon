@@ -421,10 +421,11 @@ frappe.ui.form.on("Sales Order", {
 // Download / Upload tabel Items: template-nya cuma kolom yang memang diisi user, bukan 90-an kolom
 // bawaan Frappe. Kolom lain (nama item, deskripsi, conversion factor, harga price list, warehouse, ...)
 // diisi server kayak Item Code dipilih manual (`get_uploaded_item_details` di vic/sales_order.py).
-// Rate kosong -> harga price list; Delivery Date kosong -> Delivery Date SO. File hasil download
+// Rate / Description kosong -> dari master item; Delivery Date kosong -> Delivery Date SO. File hasil download
 // template lama (semua kolom) tetap bisa di-upload.
 const VIC_SO_UPLOAD_FIELDS = [
 	"item_code",
+	"description",
 	"custom_header",
 	"custom_pengerjaan",
 	"qty",
@@ -472,6 +473,7 @@ function vic_download_items(frm) {
 			fields.map((df) => {
 				const value = d[df.fieldname];
 				if (df.fieldtype === "Date" && value) return frappe.datetime.str_to_user(value);
+				if (["Text Editor", "Small Text", "Text"].includes(df.fieldtype) && value) return strip_html(value).trim();
 				return value === undefined || value === null ? "" : value;
 			})
 		);
