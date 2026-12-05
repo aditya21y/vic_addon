@@ -33,7 +33,14 @@
 	   dari ukuran asli gambar (243px) dan baru nyusutin gambarnya belakangan, jadi kalau cuma
 	   dibatesin tingginya, kolom alamat di sebelahnya kejatah kurang dan tulisannya kebungkus. */
 	.vic-pf .head .logo { width: 195px; }
-	.vic-pf .logo img { width: 185px; height: auto; }
+	.vic-pf .logo img { width: 185px; height: auto; display: block; }
+	/* Logo & blok alamat company sejajar: dua-duanya rata tengah (vertikal) satu sama lain, jadi
+	   tengah logo pas di tengah nama + alamat. `display: block` di gambar ngilangin celah baseline
+	   di bawah gambar inline yang bikin logo kelihatan agak turun. */
+	.vic-pf .head > tbody > tr > td.logo,
+	.vic-pf .head > tbody > tr > td.company,
+	.vic-pf .head > tr > td.logo,
+	.vic-pf .head > tr > td.company { vertical-align: middle; }
 	/* Blok alamat tetap nempel di pinggir kanan, tapi tulisannya rata kiri: yang didorong ke
 	   kanan kotaknya (.company), isinya (.box) dibikin rata kiri. Kalau `text-align: right`
 	   dipasang langsung ke tulisannya, tiap baris jadi mulai di tempat yang beda-beda. */

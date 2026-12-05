@@ -601,3 +601,43 @@ def validate_add_only(sales_order, rows):
 			+ "<br>".join(problems),
 			title=_("Only Adding Items Is Allowed"),
 		)
+
+
+# Kolom bawaan child row yang gak perlu dibalikin ke form (form bikin baris baru sendiri)
+UPLOAD_SKIP_KEYS = {
+	"name", "parent", "parenttype", "parentfield", "idx", "doctype", "docstatus",
+	"owner", "creation", "modified", "modified_by",
+}
+
+
+@frappe.whitelist()
+def get_uploaded_item_details(doc, items):
+	"""Lengkapin baris item dari template upload simpel di Sales Order (lihat sales_order.js).
+
+	Template-nya cuma berisi kolom yang diisi user (Item Code, Qty, UOM, Rate, dst.). Sisanya (nama
+	item, deskripsi, conversion factor, harga price list, warehouse, ...) diisi persis kayak waktu
+	Item Code dipilih manual: `set_missing_values` controller. Kolom yang diisi di CSV gak ditimpa -
+	mis. Rate kosong -> ambil dari price list, Rate diisi -> dipakai apa adanya.
+	"""
+	doc = frappe.parse_json(doc)
+	items = frappe.parse_json(items) or []
+	doc.pop("items", None)
+
+	if not doc.get("customer"):
+		frappe.throw(_("Please select a Customer before uploading items."))
+
+	so = frappe.get_doc({**doc, "doctype": "Sales Order", "items": []})
+	if not frappe.has_permission("Sales Order", "write" if not so.is_new() else "create"):
+		frappe.throw(_("Not permitted"), frappe.PermissionError)
+
+	for row in items:
+		values = {k: v for k, v in row.items() if v not in (None, "")}
+		if values.get("item_code"):
+			so.append("items", values)
+
+	if not so.items:
+		frappe.throw(_("No rows with Item Code found in the file."))
+
+	so.set_missing_values()
+	so.calculate_taxes_and_totals()
+	return [{k: v for k, v in d.as_dict().items() if k not in UPLOAD_SKIP_KEYS} for d in so.items]
