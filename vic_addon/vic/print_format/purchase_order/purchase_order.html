@@ -178,7 +178,8 @@
 	{%- set vat_rows = doc.taxes | rejectattr("is_tax_withholding_account") | selectattr("add_deduct_tax", "ne", "Deduct") | list %}
 	{#- Rounded Total kalau dipakai (lihat get_grand_total) -#}
 	{%- set grand_total = get_grand_total(doc) %}
-	{%- set in_words = doc.in_words %}
+	{#- terbilang dari angka Grand Total yang dicetak, mata uang di belakang (IDR -> RUPIAH) -#}
+	{%- set in_words = money_in_words(grand_total, doc.currency) %}
 	<table class="summary">
 		<tr>
 			<td class="words">

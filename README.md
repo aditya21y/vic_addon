@@ -2278,6 +2278,13 @@ Proforma yang dipotong DP) dibulatin persis kayak ERPNext ngebulatin Rounded Tot
 pakai pembulatan. Terbilangnya ikut angka yang dicetak. Helper: `get_grand_total` di
 `vic_addon/vic/print_utils.py`.
 
+**Terbilang Inggris: mata uang di belakang, IDR → RUPIAH.** ERPNext nulis `IDR One Thousand only.`;
+Purchase Order (VIC), Receipt Note, dan Advance Payment (Purchase) nyetak **ONE THOUSAND RUPIAH ONLY**
+(mata uang lain pakai kodenya, mis. `... USD ONLY`; sen ikut sebelum mata uang: `... AND TWENTY TWO SEN
+RUPIAH ONLY`). Helper Jinja `money_in_words` di `vic/print_utils.py` — kata-katanya tetap dari
+`frappe.utils.money_in_words`, cuma kode mata uangnya dipindah. Invoice (VIC) / Proforma Invoice
+(`amount_in_english`) dan Kwitansi (`terbilang`, bahasa Indonesia) udah dari dulu nulis Rupiah di belakang.
+
 **Diskon tambahan ikut kecetak, jadi baris di atas Grand Total nyambung.** Kalau dokumennya pakai
 Additional Discount, ringkasan total nyetak **Discount x%** (= Total − Net Total) dan **Total After
 Discount** (= Net Total), terus pajaknya pakai nilai **setelah diskon**
@@ -2396,6 +2403,11 @@ Invoice, Inquiry, Request For Quotation (Customer), Costing (Sales), Costing (Im
 yang menjorok** — judul & item sama-sama mulai di kolom Description. Urutan kelompok ngikut kemunculan
 pertamanya. Print format PO & Goods Received tetap satu tingkat (Header 1 aja, item juga gak menjorok).
 Implementasi: `vic_addon/vic/item_header.py` (`group_items` / `group_items_by_header`).
+
+Kelompoknya dibandingin dari **yang kelihatan**, bukan HTML mentah: beda spasi / `&nbsp;` di sekitar tag
+(mis. `</strong> </p>` vs `</strong></p>`) dianggap Header yang sama (`get_key`), dan judul yang dicetak
+HTML baris pertama kelompoknya. Dulu dibandingin persis, jadi dua baris dengan judul sama tapi beda satu
+spasi kecetak jadi dua kelompok (VPR-12260005: judul item 1 kecetak lagi di item 2).
 
 **Inquiry → Costing.** Supplier Quotation gak punya dua field ini, tapi tiap barisnya nyimpen link ke
 baris Inquiry asalnya (`request_for_quotation_item`, bawaan ERPNext). Jadi waktu Costing diisi lewat
@@ -2640,7 +2652,7 @@ blok-bloknya dipisah garis dobel.
 | --- | --- |
 | DATE / NO | Posting Date & nomor Purchase Invoice |
 | RECEIVED FROM | Kotak yang dicentang: invoice subkon (*Is Subcontracted*) atau Supplier Group-nya mengandung "subcon/subkon" → **Subcontractor**; Supplier Group "ekspedisi/expedi/forwarder/logistic/cargo" → **Expedite**; sisanya **Supplier**. Di bawahnya nama supplier |
-| AMOUNT / In Words | Rounded/Grand Total invoice + terbilangnya (`in_words`) |
+| AMOUNT / In Words | Rounded/Grand Total invoice + terbilangnya (`money_in_words`, mis. "Four Hundred Rupiah only") |
 | Invoice No. / Date | **Supplier Invoice No** & **Supplier Invoice Date** — dua-duanya **bisa diubah setelah submit** (property setter `allow_on_submit`). Kosong → dibiarin kosong buat ditulis tangan |
 | Nominal | Rounded/Grand Total |
 | Tax Invoice No. | Field baru **Nomor Faktur Pajak** (`custom_faktur_pajak_no`, di bawah Supplier Invoice Date, bisa diisi setelah submit) |

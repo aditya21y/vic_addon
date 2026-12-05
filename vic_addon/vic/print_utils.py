@@ -315,7 +315,7 @@ def get_receipt_note(doc):
 	return frappe._dict(
 		rows=[row],
 		amount=amount,
-		in_words=doc.get("in_words") or frappe.utils.money_in_words(amount, doc.currency),
+		in_words=money_in_words(amount, doc.currency),
 		received_from=get_received_from(doc),
 		supplier=doc.supplier_name or doc.supplier,
 	)
@@ -352,7 +352,7 @@ def get_advance_payment_purchase(doc):
 	(dokumennya belum ada di tahap uang muka). RECEIVED FROM & AMOUNT + terbilang ngikut PO-nya.
 	"""
 	import frappe
-	from frappe.utils import flt, getdate, money_in_words
+	from frappe.utils import flt, getdate
 
 	if doc.reference_doctype != "Purchase Order" or not doc.reference_name:
 		frappe.throw(
@@ -505,6 +505,25 @@ def get_invoice_summary(doc, down_payment, delivery_notes):
 		account_name=company.company_name,
 		signer=company.get("custom_kwitansi_signer") or "",
 	)
+
+
+def money_in_words(amount, currency="IDR"):
+	"""Terbilang Inggris dengan mata uang di belakang: "IDR One Thousand only." (bawaan ERPNext)
+	-> "One Thousand Rupiah only". IDR ditulis Rupiah, mata uang lain kodenya (mis. "... USD only").
+
+	Kata-katanya tetap dari `frappe.utils.money_in_words` (format angka & sen ikut setting), cuma kode
+	mata uang di depan dipindah ke belakang.
+	"""
+	from frappe.utils import money_in_words as frappe_money_in_words
+
+	words = frappe_money_in_words(amount, currency)
+	if not words:
+		return ""
+
+	words = words.removesuffix(" only.").removesuffix(".")
+	words = words.removeprefix(f"{currency} ")
+	unit = "Rupiah" if currency == "IDR" else currency
+	return f"{words} {unit} only"
 
 
 def amount_in_english(amount, currency="IDR"):

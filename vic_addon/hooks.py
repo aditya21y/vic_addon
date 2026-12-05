@@ -201,6 +201,7 @@ jinja = {
 		# term pembayaran > 20 karakter pindah ke Note di akhir tabel item
 		"vic_addon.vic.print_utils.split_payment_terms",
 		"vic_addon.vic.print_utils.terbilang",
+		"vic_addon.vic.print_utils.money_in_words",
 		# Receipt Note (Purchase Invoice, tanda terima tukar faktur): baris invoice, kotak RECEIVED FROM
 		"vic_addon.vic.print_utils.get_receipt_note",
 		"vic_addon.vic.print_utils.tanggal",
