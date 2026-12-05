@@ -8,20 +8,24 @@ date). Di sini ditambah variable baru lewat hook `naming_series_variables`:
 	.YYMM.    -> 2611
 	.YYYYMM.  -> 202611
 
-Series VIC (`VIC_SERIES`) bentuknya `<PREFIX>-.MMYY.####` -> `VQ-11260001`. Jumlah digit diatur di
-**VIC Naming Settings** (default 4); options + default naming_series tiap doctype ditulis ulang
-dari sini (`apply_naming_series`) tiap migrate / setting disimpan.
+Series VIC bentuknya `<PREFIX>-.MMYY.####` -> `VQ-11260001`. **Prefix diatur di Document Naming
+Settings** (options + default `naming_series` doctype-nya) - prefix di `VIC_SERIES` cuma isian awal
+buat doctype yang belum pernah di-set. Yang ditentuin di sini cuma daftar doctype-nya & aturan
+reset counter (bulanan / tahunan). Jumlah digit diatur di **VIC Naming Settings** (default 4).
 
 Counter di tabel `Series` kuncinya prefix sebelum nomor (`VQ-1126`), jadi bawaannya kepisah per
 bulan (reset bulanan). Doctype yang reset-nya tahunan: sebelum dinomorin, counter bulan itu
 dinaikin ke nomor terakhir di tahun yang sama (semua bulan) - nomornya nyambung setahun penuh,
 bulannya tetap kecetak.
 
-Series dipilih otomatis waktu penamaan: retur pakai prefix `R` di depan (`RVDO-...`), Payment
-Entry ngikut Payment Type (Receive JCI, Pay JCO, Internal Transfer JIT).
+Series dipilih otomatis waktu penamaan: retur pakai prefix `R` di depan series-nya (`RVDO-...`,
+`RVJAP-...`), Payment Entry ngikut Payment Type (Receive JCI, Pay JCO, Internal Transfer JIT) kalau
+series dengan prefix itu ada di setting.
 
 Buat dokumen amend, nomornya `VQ-11260001R1` (bukan `...-1` kayak default).
 """
+
+import re
 
 import frappe
 from frappe.model.naming import NamingSeries, parse_naming_series
@@ -30,7 +34,8 @@ from frappe.utils import cint, getdate, now_datetime
 YEARLY = "Yearly"
 MONTHLY = "Monthly"
 
-# doctype -> (prefix, reset counter). Nomor: <prefix>-<MMYY><nomor urut>, contoh VQ-11260001
+# doctype -> (prefix awal, reset counter). Prefix awal cuma dipakai kalau doctype-nya belum punya
+# setting naming series; setelah di-set lewat Document Naming Settings, prefix dari situ yang dipakai.
 VIC_SERIES = {
 	"Opportunity": ("VR", YEARLY),  # RFQ
 	"Request for Quotation": ("VI", YEARLY),  # Inquiry
@@ -269,23 +274,121 @@ def get_series_digits():
 
 
 def make_series(prefix, digits=None):
-	"""`VQ` -> `VQ-.MMYY.####`."""
+	"""`VQ` -> `VQ-.MMYY.####` (bentuk series VIC bawaan, dipakai waktu doctype belum punya setting)."""
 	return f"{prefix}-.MMYY.{'#' * (digits or get_series_digits())}"
 
 
-def get_prefix(doc):
-	"""Prefix series VIC buat dokumen ini (Payment Type di PE, R di depan buat retur)."""
-	prefix = VIC_SERIES[doc.doctype][0]
-	if doc.doctype == "Payment Entry":
-		prefix = PAYMENT_ENTRY_PREFIX.get(doc.get("payment_type"), prefix)
-	if doc.doctype in RETURN_DOCTYPES and doc.get("is_return"):
-		prefix = RETURN_PREFIX + prefix
+# ---------------------------------------------------------------------------------------------
+# Series dari setting (Document Naming Settings), bukan dari kode
+# ---------------------------------------------------------------------------------------------
+#
+# Prefix tiap doctype diatur lewat Document Naming Settings (options + default field
+# `naming_series`). Prefix di VIC_SERIES cuma isian awal waktu doctype-nya belum pernah di-set.
+# Contoh: Purchase Invoice di-set `VJAP-.MMYY.####` -> PI jadi VJAP-12260001, returnya RVJAP-...
 
-	return prefix
+
+def get_series_head(series):
+	"""Prefix tulisan di depan series: `VJAP-.MMYY.####` -> `VJAP`, `ACC-PINV-.YYYY.-` -> `ACC-PINV`."""
+	return (series or "").split(".", 1)[0].rstrip("-")
+
+
+def get_configured_series(doctype):
+	"""Options `naming_series` doctype ini sesuai setting (property setter ikut kebaca lewat meta)."""
+	field = frappe.get_meta(doctype).get_field("naming_series")
+	if not field:
+		return []
+	return [line.strip() for line in (field.options or "").split("\n") if line.strip()]
+
+
+def get_base_series(doctype):
+	"""Series utama doctype ini: default di setting, kalau gak ada ya option pertama. Doctype yang
+	belum punya setting sama sekali pakai bentuk VIC bawaan dari VIC_SERIES."""
+	options = get_configured_series(doctype)
+	field = frappe.get_meta(doctype).get_field("naming_series")
+	default = (field.default or "").strip() if field else ""
+	if default and default in options:
+		return default
+	if options:
+		return options[0]
+	return make_series(VIC_SERIES[doctype][0])
+
+
+def is_return_series(series, options):
+	"""Series retur = `R` + head series lain yang ada di options (`RVJAP-...` kalau ada `VJAP-...`)."""
+	head = get_series_head(series)
+	if not head.startswith(RETURN_PREFIX):
+		return False
+	return any(get_series_head(option) == head[len(RETURN_PREFIX) :] for option in options)
+
+
+def to_return_series(series, options):
+	"""Versi retur dari series ini. Kalau di options udah ada series retur yang cocok, itu yang dipakai;
+	kalau belum, dibentuk sendiri: `VJAP-.MMYY.####` -> `RVJAP-.MMYY.####`."""
+	head = get_series_head(series)
+	wanted = RETURN_PREFIX + head
+	for option in options:
+		if get_series_head(option) == wanted:
+			return option
+	return RETURN_PREFIX + series
+
+
+def from_return_series(series, options):
+	"""Kebalikan `to_return_series`: `RVJAP-...` -> option `VJAP-...`."""
+	head = get_series_head(series)[len(RETURN_PREFIX) :]
+	for option in options:
+		if get_series_head(option) == head:
+			return option
+	return series
+
+
+def pick_series(doc):
+	"""Series buat dokumen ini.
+
+	- Pilihan user dipakai kalau ada di options, kalau enggak series utama dari setting.
+	- Retur (SI / PI / DN / PR): versi `R` dari series itu; dokumen biasa yang kepilih series retur
+	  dibalikin ke series normalnya.
+	- Payment Entry: kalau di options ada series dengan prefix Payment Type-nya (Receive JCI, Pay JCO,
+	  Internal Transfer JIT), itu yang dipakai. Prefix PE diganti di setting dan gak ada yang cocok ->
+	  pilihan user / series utama.
+	"""
+	options = get_configured_series(doc.doctype)
+	chosen = doc.get("naming_series")
+	if chosen not in options:
+		chosen = get_base_series(doc.doctype)
+
+	if doc.doctype == "Payment Entry":
+		wanted = PAYMENT_ENTRY_PREFIX.get(doc.get("payment_type"))
+		for option in options:
+			if get_series_head(option) == wanted:
+				return option
+		return chosen
+
+	if doc.doctype in RETURN_DOCTYPES:
+		returning = is_return_series(chosen, options)
+		if doc.get("is_return"):
+			return chosen if returning else to_return_series(chosen, options)
+		if returning:
+			return from_return_series(chosen, options)
+
+	return chosen
 
 
 def get_series_options(doctype, digits=None):
-	"""Isi options naming_series: series normal dulu (jadi default), lalu varian retur / PE."""
+	"""Series yang kepakai doctype ini (buat preview di VIC Naming Settings): options dari setting,
+	plus versi retur yang dibentuk otomatis kalau belum ada di options."""
+	options = get_configured_series(doctype) or default_series_options(doctype, digits)
+	if doctype in RETURN_DOCTYPES:
+		for option in list(options):
+			if not is_return_series(option, options):
+				variant = to_return_series(option, options)
+				if variant not in options:
+					options.append(variant)
+	return options
+
+
+def default_series_options(doctype, digits=None):
+	"""Options awal dari VIC_SERIES (doctype yang belum pernah di-set): series normal dulu (jadi
+	default), lalu varian retur / PE."""
 	prefix = VIC_SERIES[doctype][0]
 	if doctype == "Payment Entry":
 		prefixes = list(dict.fromkeys(PAYMENT_ENTRY_PREFIX.values()))
@@ -297,34 +400,58 @@ def get_series_options(doctype, digits=None):
 	return [make_series(p, digits) for p in prefixes]
 
 
+def set_series_digits(series, digits):
+	"""Ganti jumlah `#` nomor urut di ujung series: `VJAP-.MMYY.####` + 5 -> `VJAP-.MMYY.#####`."""
+	match = re.search(r"#+(?!.*#)", series)
+	if not match:
+		return series
+	return series[: match.start()] + "#" * digits + series[match.end() :]
+
+
 def set_naming_series(doc, method=None):
-	"""Hook `before_naming`: series VIC dipilih otomatis sesuai jenis dokumennya."""
+	"""Hook `before_naming`: series VIC dipilih otomatis sesuai setting & jenis dokumennya."""
 	if doc.doctype not in VIC_SERIES or doc.name or doc.get("amended_from"):
 		return
 	if not doc.meta.get_field("naming_series"):
 		return
 
-	doc.naming_series = make_series(get_prefix(doc))
+	doc.naming_series = pick_series(doc)
 
 
 def apply_naming_series(digits=None):
-	"""Tulis options + default naming_series doctype di VIC_SERIES (after_migrate & simpan setting).
+	"""Rapihin options + default naming_series doctype di VIC_SERIES (after_install / after_migrate /
+	VIC Naming Settings disimpan).
 
-	Property setter-nya gak dikasih module, jadi gak ikut ke-export ke fixtures - sumbernya di sini.
+	Prefix gak disentuh - itu punya Document Naming Settings. Yang diatur di sini:
+	- doctype yang belum pernah di-set (belum ada property setter options) -> diisi series VIC bawaan
+	- jumlah digit nomor urut di semua option & default ngikut VIC Naming Settings
 	"""
 	digits = digits or get_series_digits()
 
 	for doctype in VIC_SERIES:
 		meta = frappe.get_meta(doctype)
-		if not meta.get_field("naming_series"):
+		field = meta.get_field("naming_series")
+		if not field:
 			continue
 
-		options = get_series_options(doctype, digits)
-		values = {"options": "\n".join(options), "default": options[0]}
+		if frappe.db.exists("Property Setter", f"{doctype}-naming_series-options"):
+			options = [set_series_digits(o, digits) for o in get_configured_series(doctype)]
+			default = (field.default or "").strip()
+			default = set_series_digits(default, digits) if default else ""
+			if default not in options:
+				default = options[0] if options else ""
+		else:
+			options = default_series_options(doctype, digits)
+			default = options[0]
+
+		if not options:
+			continue
+
+		values = {"options": "\n".join(options), "default": default}
 		for prop, value in values.items():
 			name = f"{doctype}-naming_series-{prop}"
-			current = frappe.db.get_value("Property Setter", name, ["value", "module"], as_dict=True)
-			if current and current.value == value and not current.module:
+			current = frappe.db.get_value("Property Setter", name, "value")
+			if current == value:
 				continue
 
 			frappe.make_property_setter(

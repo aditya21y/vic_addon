@@ -53,13 +53,27 @@ def get_invoice_print_name(doc, prefix="INV"):
 
 
 def swap_invoice_prefix(name, prefix):
-	"""Ganti prefix series Sales Invoice (`JAR`) di nomor dokumen; None kalau bukan series itu."""
-	from vic_addon.vic.naming import RETURN_PREFIX, VIC_SERIES
+	"""Ganti prefix series Sales Invoice di nomor dokumen; None kalau bukan series itu.
 
-	source = VIC_SERIES["Sales Invoice"][0] + "-"
-	for lead in (RETURN_PREFIX, ""):
-		if (name or "").startswith(lead + source):
-			return f"{lead}{prefix}-{name[len(lead + source):]}"
+	Prefix-nya ngikut setting naming series Sales Invoice (Document Naming Settings) - semua option
+	normalnya, plus `JAR` bawaan biar nomor lama tetap kebaca kalau prefix-nya pernah diganti."""
+	from vic_addon.vic.naming import (
+		RETURN_PREFIX,
+		VIC_SERIES,
+		get_configured_series,
+		get_series_head,
+		is_return_series,
+	)
+
+	options = get_configured_series("Sales Invoice")
+	heads = {get_series_head(o) for o in options if not is_return_series(o, options)}
+	heads.add(VIC_SERIES["Sales Invoice"][0])
+	# head terpanjang dicek duluan biar `JARX` gak kebaca sebagai `JAR`
+	for head in sorted(filter(None, heads), key=len, reverse=True):
+		source = head + "-"
+		for lead in (RETURN_PREFIX, ""):
+			if (name or "").startswith(lead + source):
+				return f"{lead}{prefix}-{name[len(lead + source):]}"
 
 	return None
 

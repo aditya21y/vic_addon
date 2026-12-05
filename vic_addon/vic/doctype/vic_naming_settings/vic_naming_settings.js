@@ -18,7 +18,7 @@ frappe.ui.form.on("VIC Naming Settings", {
 					.join("");
 				frm.get_field("series_preview").$wrapper.html(`
 					<p class="text-muted">${__(
-						"Series dipilih otomatis waktu dokumen dibuat: retur pakai prefix R, Payment Entry ngikut Payment Type (Receive / Pay / Internal Transfer). .MMYY. = bulan & tahun dari tanggal dokumen."
+						"Prefix series diatur di Document Naming Settings; di sini cuma jumlah digit nomor urut. Series dipilih otomatis waktu dokumen dibuat: retur pakai prefix R di depan series-nya, Payment Entry ngikut Payment Type (Receive JCI / Pay JCO / Internal Transfer JIT, kalau series-nya ada). .MMYY. = bulan & tahun dari tanggal dokumen."
 					)}</p>
 					<table class="table table-bordered">
 						<thead><tr><th>${__("Doctype")}</th><th>${__("Series")}</th><th>${__("Reset Counter")}</th></tr></thead>
