@@ -10,7 +10,9 @@
 </style>
 
 <div class="vic-pf">
-	{%- include "vic_addon/templates/print_formats/vic_letterhead.html" -%}
+	{#- Kop + judul + No./Date diulang di tiap halaman (lihat vic_page_header_start.html). Blok di
+	    bawahnya (Order To dst.) cuma di halaman pertama. -#}
+	{%- include "vic_addon/templates/print_formats/vic_page_header_start.html" -%}
 
 	<div class="title-wrap">
 		<div class="title-block">
@@ -36,6 +38,7 @@
 			</table>
 		</div>
 	</div>
+	{%- include "vic_addon/templates/print_formats/vic_page_header_end.html" -%}
 
 	<table class="terms">
 		<tr>
@@ -120,5 +123,6 @@
 			<td style="width: 66.67%"></td>
 		</tr>
 	</table>
+	</td></tr></tbody></table>
 	{%- include "vic_addon/templates/print_formats/vic_footer.html" -%}
 </div>
