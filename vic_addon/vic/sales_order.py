@@ -649,3 +649,64 @@ def get_uploaded_item_details(doc, items):
 	so.set_missing_values()
 	so.calculate_taxes_and_totals()
 	return [{k: v for k, v in d.as_dict().items() if k not in UPLOAD_SKIP_KEYS} for d in so.items]
+
+
+def get_missing_item_values(rows):
+	"""Isian wajib baris item yang masih kosong: Item Name, Description, UOM, Conversion Factor.
+
+	`rows`: list dict {name, item_code, item_name, description, uom, conversion_factor}. Balikannya
+	{name baris: {field: value}} - cuma field yang kosong yang diisi, yang udah ada gak ditimpa.
+	UOM kosong -> Sales UOM item, kosong juga -> Stock UOM.
+	"""
+	from erpnext.stock.get_item_details import get_conversion_factor
+
+	codes = list({r.get("item_code") for r in rows if r.get("item_code")})
+	if not codes:
+		return {}
+
+	items = {
+		d.name: d
+		for d in frappe.get_all(
+			"Item",
+			filters={"name": ("in", codes)},
+			fields=["name", "item_name", "description", "stock_uom", "sales_uom"],
+		)
+	}
+
+	result = {}
+	for r in rows:
+		item = items.get(r.get("item_code"))
+		if not item:
+			continue
+
+		values = {}
+		if not r.get("item_name"):
+			values["item_name"] = item.item_name
+		if not r.get("description"):
+			values["description"] = item.description or item.item_name
+		uom = r.get("uom")
+		if not uom:
+			uom = values["uom"] = item.sales_uom or item.stock_uom
+			values["stock_uom"] = item.stock_uom
+		if not flt(r.get("conversion_factor")) or "uom" in values:
+			values["conversion_factor"] = flt(get_conversion_factor(item.name, uom).get("conversion_factor")) or 1
+
+		if values:
+			result[r.get("name")] = values
+	return result
+
+
+@frappe.whitelist()
+def get_missing_item_fields(rows):
+	"""Dipanggil form Sales Order sebelum save (validate di sales_order.js)."""
+	return get_missing_item_values(frappe.parse_json(rows) or [])
+
+
+def fill_missing_item_fields(doc, method=None):
+	"""validate Sales Order: jaring kedua buat baris yang gak lewat form (import, API)."""
+	missing = get_missing_item_values([d.as_dict() for d in doc.items])
+	for d in doc.items:
+		if d.name in missing:
+			d.update(missing[d.name])
+			if not d.stock_qty or "conversion_factor" in missing[d.name]:
+				d.stock_qty = flt(d.qty) * flt(d.conversion_factor)

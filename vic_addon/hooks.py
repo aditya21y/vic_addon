@@ -320,6 +320,8 @@ for doctype in ("Sales Order", "Purchase Order", "Delivery Note", "Purchase Rece
 
 # dropship bawaan ERPNext dimatiin, tipe pengiriman diambil dari field Transaction Type
 doc_events["Sales Order"]["validate"].append("vic_addon.vic.dropship.clear_delivered_by_supplier")
+# baris item yang Item Name / UOM / Conversion Factor-nya kosong (hasil upload CSV) diisi dari master Item
+doc_events["Sales Order"]["validate"].insert(0, "vic_addon.vic.sales_order.fill_missing_item_fields")
 
 
 # barang dropship keluar dari gudang transit, dan stoknya dimasukin dulu lewat

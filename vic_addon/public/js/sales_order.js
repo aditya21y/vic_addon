@@ -536,3 +536,40 @@ function vic_parse_upload_value(df, value) {
 	if (["Float", "Currency", "Percent"].includes(df.fieldtype)) return flt(value);
 	return value;
 }
+
+// Sebelum save: baris yang Item Name / Description / UOM / Conversion Factor-nya masih kosong (mis.
+// hasil upload CSV) diisi dari master Item. Harus di sini, bukan cuma di server - Frappe ngecek field
+// wajib di browser dulu sebelum dokumennya dikirim. Server juga ngisi (fill_missing_item_fields).
+frappe.ui.form.on("Sales Order", {
+	validate(frm) {
+		const rows = (frm.doc.items || []).filter(
+			(d) => d.item_code && (!d.item_name || !d.description || !d.uom || !flt(d.conversion_factor))
+		);
+		if (!rows.length) return;
+
+		return frappe
+			.call({
+				method: "vic_addon.vic.sales_order.get_missing_item_fields",
+				args: {
+					rows: rows.map((d) => ({
+						name: d.name,
+						item_code: d.item_code,
+						item_name: d.item_name,
+						description: d.description,
+						uom: d.uom,
+						conversion_factor: d.conversion_factor,
+					})),
+				},
+			})
+			.then((r) => {
+				const missing = r.message || {};
+				rows.forEach((d) => {
+					const values = missing[d.name];
+					if (!values) return;
+					Object.assign(d, values);
+					d.stock_qty = flt(d.qty) * flt(d.conversion_factor);
+				});
+				frm.refresh_field("items");
+			});
+	},
+});
