@@ -348,7 +348,7 @@ def pick_series(doc):
 	- Retur (SI / PI / DN / PR): versi `R` dari series itu; dokumen biasa yang kepilih series retur
 	  dibalikin ke series normalnya.
 	- Payment Entry: kalau di options ada series dengan prefix Payment Type-nya (Receive JCI, Pay JCO,
-	  Internal Transfer JIT), itu yang dipakai. Prefix PE diganti di setting dan gak ada yang cocok ->
+	  Internal Transfer JIT - boleh dikasih awalan, mis. VJCI / VJCO), itu yang dipakai. Prefix PE diganti di setting dan gak ada yang cocok ->
 	  pilihan user / series utama.
 	"""
 	options = get_configured_series(doc.doctype)
@@ -358,9 +358,13 @@ def pick_series(doc):
 
 	if doc.doctype == "Payment Entry":
 		wanted = PAYMENT_ENTRY_PREFIX.get(doc.get("payment_type"))
-		for option in options:
-			if get_series_head(option) == wanted:
-				return option
+		if wanted:
+			heads = {option: get_series_head(option) for option in options}
+			# persis dulu (JCO), lalu yang dikasih awalan di setting (VJCO)
+			for match in (lambda h: h == wanted, lambda h: h.endswith(wanted)):
+				for option, head in heads.items():
+					if match(head):
+						return option
 		return chosen
 
 	if doc.doctype in RETURN_DOCTYPES:
