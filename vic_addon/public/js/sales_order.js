@@ -432,6 +432,7 @@ const VIC_SO_UPLOAD_FIELDS = [
 	"uom",
 	"rate",
 	"delivery_date",
+	"custom_transaction_type",
 	"custom_is_additional_item",
 ];
 const VIC_BULK_EDIT_HEADER_ROWS = 7; // sama dengan template bawaan Frappe
@@ -462,6 +463,7 @@ function vic_download_items(frm) {
 			let description = df.description || "";
 			if (df.fieldtype === "Date") description = frappe.boot.sysdefaults.date_format;
 			if (df.fieldtype === "Check") description = "1 / 0";
+			if (df.fieldtype === "Select") description = (df.options || "").split("\n").filter(Boolean).join(" / ");
 			return description;
 		}),
 		[__("The CSV format is case sensitive")],
@@ -519,7 +521,13 @@ function vic_upload_items(frm) {
 				callback(r) {
 					if (!r.message) return;
 					frm.clear_table("items");
-					r.message.forEach((values) => Object.assign(frm.add_child("items"), values));
+					r.message.forEach((values) => {
+						const row = frm.add_child("items");
+						// kolom kosong dibiarin pakai default baris baru (mis. Transaction Type = Mixed)
+						Object.entries(values).forEach(([k, v]) => {
+							if (v !== null && v !== undefined) row[k] = v;
+						});
+					});
 					frm.refresh_field("items");
 					frm.cscript.calculate_taxes_and_totals && frm.cscript.calculate_taxes_and_totals();
 					frm.dirty();
