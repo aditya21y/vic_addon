@@ -2419,10 +2419,11 @@ yang udah ada di Costing gak diubah, dan ganti SQTN di satu baris gak ngubah Hea
 
 Versi Excel Inquiry belum nampilin Header 1/Header 2.
 
-Di tabel item, **yang tebal cuma baris Header 1 & Header 2**. Baris item dicetak
-normal, termasuk tebal bawaan editor (`<b>`/`<strong>`) di Description — dinormalin lewat
-`.vic-pf .items .desc` di `templates/print_formats/vic_letterhead.html`, jadi berlaku ke semua
-print format VIC sekaligus. Judul kolom dan baris total tetap tebal.
+**Description item juga ngikut styling field-nya**, sama kayak Header 1 & 2: tebal, miring, garis
+bawah, font, ukuran, warna yang diketik user di editor Description kecetak apa adanya. Description
+yang polos kecetak normal. (Dulu tebal dari editor dinormalin paksa lewat `.vic-pf .items .desc` di
+`templates/print_formats/vic_letterhead.html` biar yang tebal cuma judul kelompok — aturan itu udah
+dicopot.) Berlaku ke semua print format VIC sekaligus. Judul kolom dan baris total tetap tebal.
 
 Jarak Header 1 → Header 2 dan Header 2 → item pertama **rapat kayak teks biasa** (padding di bawah judul
 dan di atas baris sesudahnya nol, di `vic_letterhead.html`, jadi berlaku ke semua print format VIC yang
