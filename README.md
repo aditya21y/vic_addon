@@ -458,6 +458,50 @@ tabel deskripsi penagihan khusus buat print (Opsi A di Excel).
 Implementasi: `vic_addon/vic/dp_item_invoice.py`, `vic_addon/public/js/dp_item_invoice.js`,
 child table **DP Allocation**.
 
+#### DP Opening (uang muka pembelian dari saldo go-live)
+
+Saldo uang muka pembelian waktu go-live cuma totalan per akun (gak ada rincian supplier). Saldo itu
+dipotong ke hutang Purchase Invoice lewat section **DP Opening** (di bawah DP Allocations):
+
+1. Saldo opening diinput lewat **Journal Entry opening** biasa (`Is Opening = Yes`), mis.
+   Dr 15001 Uang Muka Pembelian Barang / Cr Pembukaan Sementara.
+2. Di Purchase Invoice centang **Potong DP Opening** → muncul tabel **Opening DP Allocations**:
+
+| Kolom | Isi |
+| --- | --- |
+| Account | semua akun aset (ledger, account type apa aja); yang punya saldo opening & akun "uang muka" di urutan atas, saldo opening-nya kelihatan di pilihan. Akun tanpa saldo opening ditolak waktu simpan |
+| Opening Balance | saldo opening akun itu (otomatis) |
+| Available | saldo opening − yang udah dipotong di Purchase Invoice lain yang submitted (otomatis) |
+| Allocated | nilai yang dipotong; default sisa saldo, maks sisa tagihan invoice |
+| Remarks | keterangan uang muka (mis. no. PO / invoice lama) — satu-satunya jejak punya siapa |
+
+3. Submit → **Journal Entry otomatis** (link-nya di dashboard invoice, label *DP Opening*):
+
+```
+Dr Hutang (supplier, against invoice ini)   1.800.000
+    Cr 15001 Uang Muka Pembelian Barang          1.800.000
+```
+
+   Outstanding invoice turun, biaya / persediaan tetap penuh. Cancel invoice → jurnalnya ikut batal,
+   saldo akun balik.
+
+Validasi: Allocated gak boleh lebih dari Available, total gak boleh lebih dari sisa tagihan (grand total −
+DP Item DP yang dibalik), akun gak boleh dobel, invoice DP / retur gak bisa pakai ini.
+
+Catatan:
+- **PPN atas DP opening gak dihitung otomatis** — diedit sendiri di invoice kalau perlu.
+- Sementara cuma invoice & akun **IDR** (akun valas 15005–15011 belum bisa), sama kayak Reverse Journal DP.
+- Akun uang muka di COA prod bertipe `Payable`, jadi tiap baris jurnalnya wajib ada Supplier (jurnal
+  pemotongan otomatis pakai supplier invoice-nya). Untuk jurnal opening-nya juga wajib pilih supplier;
+  kalau gak mau, kosongin *Account Type* akun-akun itu dulu (selama gak dipakai fitur advance bawaan
+  ERPNext di Company).
+- Saldo per akun gak per supplier — sistem gak bisa nyegah uang muka supplier A kepotong ke invoice
+  supplier B; andelin kolom Remarks.
+
+Kode: `vic_addon/vic/opening_dp.py`, `public/js/opening_dp.js`, child doctype **Opening DP Allocation**,
+field `custom_deduct_opening_dp` / `custom_opening_dp_allocations` / `custom_total_opening_dp_allocated`
+(Purchase Invoice) dan `custom_opening_dp_invoice` (Journal Entry).
+
 #### Retensi (invoice progress & invoice retensi) — penjualan & pembelian
 
 Retensi = sisa bayar yang ditahan customer padahal barang udah dikirim penuh (mis. termin SO
