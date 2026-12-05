@@ -94,13 +94,14 @@
 				{%- endif %}
 				{%- for item in group.rows %}
 					{%- set ns.no = ns.no + 1 %}
-					{%- set brand, size = frappe.db.get_value("Item", item.item_code, ["brand", "custom_size"]) or (None, None) %}
+					{#- Brand gak dicetak terpisah: nama item udah diawali brand-nya (mis. "VK BIBCOCK ...",
+					    "DURA-PRESS ..."), kalau dicetak lagi di bawahnya jadi dobel. -#}
+					{%- set size = frappe.db.get_value("Item", item.item_code, "custom_size") %}
 					{%- set qty = item.qty | float %}
 					<tr>
 						<td class="num">{{ ns.no }}</td>
 						<td class="text">
 							<div class="desc">{{ get_item_description(item) }}</div>
-							{%- if brand %}<div>{{ brand }}</div>{% endif %}
 							{%- if size %}<div>Size : {{ size }}</div>{% endif %}
 						</td>
 						<td class="qty">{{ qty | int if qty == qty | round(0) else "%.2f" | format(qty) }} {{ item.uom }}</td>
