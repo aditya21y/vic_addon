@@ -18,9 +18,18 @@
 	{%- set _ = subject_lines.append(doc.custom_subject) -%}
 {%- endif -%}
 
+{#- TOP (term pembayaran) dicetak sebaris sama Subject, nempel di pojok kanan. Sumbernya sama kayak
+    Proforma Invoice dari Sales Order: Payment Terms Template di Sales Order. -#}
+{%- set top = (doc.get("payment_terms_template") or "") | trim -%}
+
 <style>
 	/* baris-baris Subject dipisah "\n", biar gak perlu nyuntik <br> dari data dokumen */
 	.vic-pf .subject { white-space: pre-line; }
+	/* Baris Subject selebar halaman biar TOP bisa nempel di pinggir kanan. Semua sel rata atas:
+	   Subject bisa sampai empat baris, TOP tetap sejajar baris pertamanya. */
+	.vic-pf .terms.subject-row { width: 100%; }
+	.vic-pf .terms.subject-row td { vertical-align: top; }
+	.vic-pf .terms.subject-row .top { width: 35%; text-align: right; padding-left: 12px; }
 	/* Tiga blok tanda tangan dipaksa selebar sepertiga halaman. Tanpa ini lebar kolomnya
 	   ngikut panjang tulisan, jadi "ACKNOWLEDGMENT" narik kolomnya sendiri jadi lebar dan
 	   kolom "SALES" kedempet. */
@@ -53,12 +62,13 @@
 		</div>
 	</div>
 
-	<table class="terms">
-		{%- if subject_lines %}
+	<table class="terms subject-row">
+		{%- if subject_lines or top %}
 			<tr>
-				<td class="lbl">Subject</td>
-				<td class="sep">:</td>
+				<td class="lbl">{% if subject_lines %}Subject{% endif %}</td>
+				<td class="sep">{% if subject_lines %}:{% endif %}</td>
 				<td><div class="subject">{{ subject_lines | join("\n") }}</div></td>
+				<td class="top">{% if top %}<b>TOP</b> : {{ top }}{% endif %}</td>
 			</tr>
 		{%- endif %}
 	</table>

@@ -37,12 +37,14 @@
 	   kanan kotaknya (.company), isinya (.box) dibikin rata kiri. Kalau `text-align: right`
 	   dipasang langsung ke tulisannya, tiap baris jadi mulai di tempat yang beda-beda. */
 	.vic-pf .company { text-align: right; }
-	/* Lebar bloknya dipatok: ada company yang alamatnya sebaris panjang banget, kalau dibiarin
-	   blok ini melar ke kiri sampai nabrak logo. Dengan lebar tetap, alamat panjang mecah ke
-	   bawah dan titik mulai tulisannya sama di semua dokumen.
-	   Pakai `width`, bukan `max-width`: mesin render PDF-nya nyusutin kotak inline-block ke
-	   ukuran isinya duluan, jadi batas atas doang gak pernah kepakai. */
-	.vic-pf .company .box { display: inline-block; text-align: left; width: 330px; }
+	/* Lebar blok alamat = lebar nama company: alamat yang lebih panjang dari nama company mecah
+	   ke bawah, gak melar ke kiri. Caranya kotaknya dibikin tabel selebar 1px - tabel gak bisa
+	   lebih sempit dari isi terlebarnya yang gak boleh dipotong, yaitu nama company (nowrap) -
+	   jadi lebarnya pas segitu dan baris alamat kebungkus di situ.
+	   Gak pakai `max-width` di inline-block: mesin render PDF-nya (wkhtmltopdf) nyusutin kotak
+	   inline-block ke ukuran isinya duluan, jadi batas atas doang gak pernah kepakai. */
+	.vic-pf .company .box { display: inline-table; text-align: left; width: 1px; }
+	.vic-pf .company .name { white-space: nowrap; }
 	/* Blok alamat company gak pernah bergaris. Class `box` juga dipakai print format lain buat
 	   kotak bergaris (mis. Customer / Delivered To di Delivery Order) - aturan di sini dikunci
 	   !important biar blok alamat di kop gak ikut kegaris di print mana pun. */
