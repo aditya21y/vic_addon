@@ -127,7 +127,8 @@ doctype_js.setdefault("Stock Entry", []).append("public/js/stock_entry.js")
 # PPN Tertunda: tombol bikin draft jurnal reklas ke PPN Masukan
 doctype_js["Purchase Invoice"].append("public/js/purchase_invoice.js")
 # DP Opening: centang Potong DP Opening -> tabel akun uang muka opening (vic/opening_dp.py)
-doctype_js["Purchase Invoice"].append("public/js/opening_dp.js")
+for doctype in ("Purchase Invoice", "Sales Invoice"):
+	doctype_js.setdefault(doctype, []).append("public/js/opening_dp.js")
 # Purchase Receipt cuma item + qty: total harga yang dimunculin ERPNext disembunyiin lagi
 doctype_js.setdefault("Purchase Receipt", []).append("public/js/purchase_receipt.js")
 # doctype_js = {"doctype" : "public/js/doctype.js"}
@@ -517,10 +518,17 @@ doc_events["Purchase Invoice"].setdefault("before_submit", []).append(
 doc_events["Purchase Invoice"].setdefault("before_update_after_submit", []).append(
 	"vic_addon.vic.purchase_invoice.validate_supplier_invoice_after_submit"
 )
-# DP Opening: saldo uang muka pembelian go-live dipotong ke hutang invoice (vic/opening_dp.py)
-doc_events["Purchase Invoice"]["validate"].append("vic_addon.vic.opening_dp.validate_opening_dp")
-doc_events["Purchase Invoice"]["on_submit"].append("vic_addon.vic.opening_dp.make_opening_dp_journal")
-doc_events["Purchase Invoice"]["before_cancel"].append("vic_addon.vic.opening_dp.cancel_opening_dp_journal")
+# DP Opening: saldo uang muka go-live dipotong ke hutang (Purchase Invoice) / piutang (Sales Invoice)
+# lewat jurnal otomatis (vic/opening_dp.py)
+for doctype in ("Purchase Invoice", "Sales Invoice"):
+	events = doc_events[doctype]
+	for event in ("validate", "on_submit", "before_cancel"):
+		if isinstance(events.get(event), str):
+			events[event] = [events[event]]
+		events.setdefault(event, [])
+	events["validate"].append("vic_addon.vic.opening_dp.validate_opening_dp")
+	events["on_submit"].append("vic_addon.vic.opening_dp.make_opening_dp_journal")
+	events["before_cancel"].append("vic_addon.vic.opening_dp.cancel_opening_dp_journal")
 
 # Reason for Cancel: dokumen transaksi gak bisa dibatalin tanpa alasan (lihat vic/cancel_reason.py);
 # dicek paling awal sebelum hook before_cancel lainnya

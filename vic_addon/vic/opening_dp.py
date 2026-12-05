@@ -1,17 +1,22 @@
-"""DP Opening: uang muka pembelian dari saldo go-live dipotong ke Purchase Invoice.
+"""DP Opening: saldo uang muka dari go-live dipotong ke Purchase Invoice / Sales Invoice.
 
-Saldo uang muka pembelian waktu go-live masuk lewat jurnal opening (GL `is_opening = Yes`), cuma
-totalan per akun - gak ada rincian per supplier. Biar saldo itu bisa motong hutang:
+Saldo uang muka waktu go-live masuk lewat jurnal opening (GL `is_opening = Yes`), cuma totalan per
+akun - gak ada rincian per supplier / customer. Biar saldo itu bisa motong hutang / piutang:
 
-1. Centang **Potong DP Opening** di Purchase Invoice -> muncul tabel **Opening DP Allocations**.
+1. Centang **Potong DP Opening** di invoice -> muncul tabel **Opening DP Allocations**.
 2. Pilih akun uang muka (cuma akun yang punya saldo opening), isi nilai yang dipotong. Sisa saldo
-   akun = saldo opening - yang udah dipotong di Purchase Invoice lain yang submitted.
+   akun = saldo opening - yang udah dipotong di invoice lain yang submitted.
 3. Waktu submit dibikin Journal Entry otomatis (nempel ke invoice, jadi outstanding-nya turun):
 
-	Dr Hutang (supplier, against invoice ini)   / Cr Uang Muka Pembelian (akun di tabel)
+	Purchase Invoice: Dr Hutang (supplier, against invoice)    / Cr Uang Muka Pembelian (akun di tabel)
+	Sales Invoice:    Dr Uang Muka Penjualan (akun di tabel)   / Cr Piutang (customer, against invoice)
 
-   Biaya / persediaan di invoice tetap penuh - yang kepotong hutangnya.
+   Biaya / persediaan / pendapatan di invoice tetap penuh - yang kepotong hutang / piutangnya.
 4. Cancel invoice -> jurnalnya ikut dicancel, saldo akun balik lagi.
+
+Uang muka pembelian itu aset (saldo normal debit), uang muka penjualan itu kewajiban (saldo normal
+kredit) - "saldo opening" di sini selalu dihitung ke arah saldo normal akunnya, jadi angkanya positif
+buat dua-duanya.
 
 PPN atas DP opening gak dihitung di sini (diedit sendiri di invoice kalau perlu). Sementara cuma buat
 invoice & akun dalam mata uang company, sama kayak Reverse Journal DP.
@@ -25,12 +30,40 @@ from frappe.utils import flt
 CHECK_FIELD = "custom_deduct_opening_dp"
 TABLE_FIELD = "custom_opening_dp_allocations"
 TOTAL_FIELD = "custom_total_opening_dp_allocated"
-JOURNAL_FIELD = "custom_opening_dp_invoice"
 TOLERANCE = 0.005
+
+# yang beda antara sisi pembelian & penjualan
+CONFIG = {
+	"Purchase Invoice": frappe._dict(
+		party_type="Supplier",
+		party_field="supplier",
+		# akun hutang di invoice
+		party_account_field="credit_to",
+		# akun uang muka yang bisa dipilih
+		root_type="Asset",
+		# Journal Entry -> invoice asalnya
+		journal_field="custom_opening_dp_invoice",
+	),
+	"Sales Invoice": frappe._dict(
+		party_type="Customer",
+		party_field="customer",
+		party_account_field="debit_to",
+		root_type="Liability",
+		journal_field="custom_opening_dp_sales_invoice",
+	),
+}
+DEBIT_NORMAL = ("Asset", "Expense")
+
+
+def get_config(doctype):
+	if doctype not in CONFIG:
+		frappe.throw(_("DP Opening is not available for {0}.").format(doctype))
+	return CONFIG[doctype]
 
 
 def get_opening_balance(company, account):
-	"""Saldo opening akun (debit - credit jurnal opening yang gak dicancel)."""
+	"""Saldo opening akun (jurnal opening yang gak dicancel), ke arah saldo normal akunnya:
+	debit - credit buat aset, credit - debit buat kewajiban."""
 	gle = frappe.qb.DocType("GL Entry")
 	value = (
 		frappe.qb.from_(gle)
@@ -42,35 +75,39 @@ def get_opening_balance(company, account):
 			& (gle.is_cancelled == 0)
 		)
 	).run()
-	return flt(value[0][0] if value else 0, 2)
+	balance = flt(value[0][0] if value else 0, 2)
+	if frappe.get_cached_value("Account", account, "root_type") not in DEBIT_NORMAL:
+		balance = -balance
+	return flt(balance, 2)
 
 
 def get_allocated(account, exclude=None):
-	"""Total yang udah dipotong dari akun ini di Purchase Invoice submitted (selain `exclude`)."""
+	"""Total yang udah dipotong dari akun ini di invoice submitted (selain `exclude`).
+
+	Baris child table ikut docstatus parent-nya, jadi gak perlu join ke invoice - dan otomatis
+	ngitung Purchase Invoice maupun Sales Invoice yang motong akun yang sama."""
 	row = frappe.qb.DocType("Opening DP Allocation")
-	invoice = frappe.qb.DocType("Purchase Invoice")
 	query = (
 		frappe.qb.from_(row)
-		.inner_join(invoice)
-		.on(invoice.name == row.parent)
 		.select(Sum(row.allocated_amount))
 		.where(
-			(row.parenttype == "Purchase Invoice")
+			(row.parenttype.isin(list(CONFIG)))
 			& (row.parentfield == TABLE_FIELD)
 			& (row.account == account)
-			& (invoice.docstatus == 1)
+			& (row.docstatus == 1)
 		)
 	)
 	if exclude:
-		query = query.where(invoice.name != exclude)
+		query = query.where(row.parent != exclude)
 	value = query.run()
 	return flt(value[0][0] if value else 0, 2)
 
 
 @frappe.whitelist()
-def get_balance(company, account, invoice=None):
+def get_balance(company, account, invoice=None, doctype="Purchase Invoice"):
 	"""{opening_balance, available_amount} buat baris tabel (dipanggil dari form)."""
-	frappe.has_permission("Purchase Invoice", "read", throw=True)
+	get_config(doctype)
+	frappe.has_permission(doctype, "read", throw=True)
 	opening = get_opening_balance(company, account)
 	return {
 		"opening_balance": opening,
@@ -81,18 +118,21 @@ def get_balance(company, account, invoice=None):
 @frappe.whitelist()
 @frappe.validate_and_sanitize_search_inputs
 def account_query(doctype, txt, searchfield, start, page_len, filters):
-	"""Pilihan akun di tabel: semua akun aset (ledger) company ini, account type apa aja.
+	"""Pilihan akun di tabel: semua akun ledger company ini dengan root type uang muka sisi invoice-nya
+	(aset buat Purchase Invoice, kewajiban buat Sales Invoice), account type apa aja.
 
 	Urutannya: akun yang punya saldo opening dulu, lalu akun "uang muka", baru sisanya. Saldo opening
 	ditampilin di deskripsi pilihan.
 	"""
-	company = (filters or {}).get("company")
+	filters = filters or {}
+	company = filters.get("company")
 	if not company:
 		return []
+	config = get_config(filters.get("invoice_doctype") or "Purchase Invoice")
 
 	accounts = frappe.get_all(
 		"Account",
-		filters={"company": company, "root_type": "Asset", "is_group": 0, "disabled": 0},
+		filters={"company": company, "root_type": config.root_type, "is_group": 0, "disabled": 0},
 		or_filters={"name": ["like", f"%{txt}%"], "account_name": ["like", f"%{txt}%"]},
 		pluck="name",
 		order_by="name",
@@ -115,14 +155,18 @@ def account_query(doctype, txt, searchfield, start, page_len, filters):
 			.groupby(gle.account)
 		).run()
 	)
+	sign = 1 if config.root_type in DEBIT_NORMAL else -1
+
+	def opening(name):
+		return flt(sign * flt(balances.get(name)), 2)
 
 	def sort_key(name):
-		return (flt(balances.get(name)) <= 0, "uang muka" not in name.lower(), name)
+		return (opening(name) <= 0, "uang muka" not in name.lower(), name)
 
 	rows = []
 	for name in sorted(accounts, key=sort_key):
-		opening = flt(balances.get(name), 2)
-		label = _("Saldo opening: {0}").format(frappe.format_value(opening, "Currency")) if opening else _("Belum ada saldo opening")
+		value = opening(name)
+		label = _("Saldo opening: {0}").format(frappe.format_value(value, "Currency")) if value else _("Belum ada saldo opening")
 		rows.append((name, label))
 
 	start, page_len = int(start or 0), int(page_len or 20)
@@ -130,7 +174,8 @@ def account_query(doctype, txt, searchfield, start, page_len, filters):
 
 
 def validate_opening_dp(doc, method=None):
-	"""Hook `validate` Purchase Invoice: cek & isi ulang tabel Opening DP Allocations."""
+	"""Hook `validate` Purchase Invoice / Sales Invoice: cek & isi ulang tabel Opening DP Allocations."""
+	config = get_config(doc.doctype)
 	if not doc.get(CHECK_FIELD) or doc.get("custom_is_dp") or doc.get("is_return"):
 		if doc.get(CHECK_FIELD) and (doc.get("custom_is_dp") or doc.get("is_return")):
 			doc.set(CHECK_FIELD, 0)
@@ -147,7 +192,7 @@ def validate_opening_dp(doc, method=None):
 	if len(rows) != len(doc.get(TABLE_FIELD) or []):
 		doc.set(TABLE_FIELD, rows)
 
-	validate_currency(doc)
+	validate_currency(doc, config)
 
 	seen = set()
 	for row in rows:
@@ -161,6 +206,13 @@ def validate_opening_dp(doc, method=None):
 		if not account or account.company != doc.company or account.is_group:
 			frappe.throw(
 				_("Row #{0}: {1} is not a ledger account of company {2}.").format(row.idx, row.account, doc.company)
+			)
+		if account.root_type != config.root_type:
+			frappe.throw(
+				_("Row #{0}: {1} is not a {2} account - DP Opening on {3} takes {2} accounts only.").format(
+					row.idx, row.account, _(config.root_type), _(doc.doctype)
+				),
+				title=_("DP Opening"),
 			)
 
 		row.opening_balance = get_opening_balance(doc.company, row.account)
@@ -188,16 +240,16 @@ def validate_opening_dp(doc, method=None):
 	remaining = flt(invoice_total - flt(doc.get("custom_total_dp_allocated")), 2)
 	if total > remaining + TOLERANCE:
 		frappe.throw(
-			_("Total DP Opening ({0}) is more than this invoice's remaining payable ({1}).").format(
+			_("Total DP Opening ({0}) is more than this invoice's remaining outstanding ({1}).").format(
 				total, remaining
 			),
 			title=_("DP Opening Over Allocated"),
 		)
 
 
-def validate_currency(doc):
+def validate_currency(doc, config):
 	company_currency = frappe.get_cached_value("Company", doc.company, "default_currency")
-	accounts = [doc.credit_to] + [row.account for row in doc.get(TABLE_FIELD) or []]
+	accounts = [doc.get(config.party_account_field)] + [row.account for row in doc.get(TABLE_FIELD) or []]
 	foreign = [
 		account
 		for account in accounts
@@ -214,36 +266,44 @@ def validate_currency(doc):
 
 
 def make_opening_dp_journal(doc, method=None):
-	"""Hook `on_submit` Purchase Invoice: jurnal pemotongan DP opening."""
+	"""Hook `on_submit` Purchase Invoice / Sales Invoice: jurnal pemotongan DP opening."""
 	rows = [row for row in doc.get(TABLE_FIELD) or [] if flt(row.allocated_amount) > TOLERANCE]
 	if not doc.get(CHECK_FIELD) or not rows:
 		return
 
+	config = get_config(doc.doctype)
+	party = doc.get(config.party_field)
 	cost_center = doc.get("cost_center") or frappe.get_cached_value("Company", doc.company, "cost_center")
 	total = flt(sum(flt(row.allocated_amount) for row in rows), 2)
+	# Purchase Invoice: hutang di-debit, uang muka di-kredit. Sales Invoice kebalikannya.
+	party_side, advance_side = (
+		("debit_in_account_currency", "credit_in_account_currency")
+		if doc.doctype == "Purchase Invoice"
+		else ("credit_in_account_currency", "debit_in_account_currency")
+	)
 
 	accounts = [
 		{
-			# hutang ke supplier berkurang, nempel ke invoice ini biar outstanding-nya turun
-			"account": doc.credit_to,
-			"party_type": "Supplier",
-			"party": doc.supplier,
+			# hutang / piutang berkurang, nempel ke invoice ini biar outstanding-nya turun
+			"account": doc.get(config.party_account_field),
+			"party_type": config.party_type,
+			"party": party,
 			"reference_type": doc.doctype,
 			"reference_name": doc.name,
 			"cost_center": cost_center,
-			"debit_in_account_currency": total,
+			party_side: total,
 		}
 	]
 	for row in rows:
 		line = {
 			"account": row.account,
 			"cost_center": cost_center,
-			"credit_in_account_currency": flt(row.allocated_amount, 2),
+			advance_side: flt(row.allocated_amount, 2),
 			"user_remark": row.remarks,
 		}
-		# akun uang muka bertipe Payable wajib ada party-nya - pakai supplier invoice ini
+		# akun uang muka bertipe Payable / Receivable wajib ada party-nya - pakai party invoice ini
 		if frappe.get_cached_value("Account", row.account, "account_type") in ("Payable", "Receivable"):
-			line.update(party_type="Supplier", party=doc.supplier)
+			line.update(party_type=config.party_type, party=party)
 		accounts.append(line)
 
 	remarks = "; ".join(f"{row.account}: {row.remarks}" for row in rows if row.remarks)
@@ -254,7 +314,7 @@ def make_opening_dp_journal(doc, method=None):
 			"company": doc.company,
 			"posting_date": doc.posting_date,
 			"user_remark": _("DP Opening deducted from {0}").format(doc.name) + (f" ({remarks})" if remarks else ""),
-			JOURNAL_FIELD: doc.name,
+			config.journal_field: doc.name,
 			"accounts": accounts,
 		}
 	)
@@ -270,9 +330,11 @@ def make_opening_dp_journal(doc, method=None):
 
 
 def cancel_opening_dp_journal(doc, method=None):
-	"""Hook `before_cancel` Purchase Invoice: jurnal DP opening dicancel duluan (dia nempel ke invoice)."""
+	"""Hook `before_cancel` Purchase Invoice / Sales Invoice: jurnal DP opening dicancel duluan
+	(dia nempel ke invoice)."""
+	config = get_config(doc.doctype)
 	for name in frappe.get_all(
-		"Journal Entry", filters={JOURNAL_FIELD: doc.name, "docstatus": 1}, pluck="name"
+		"Journal Entry", filters={config.journal_field: doc.name, "docstatus": 1}, pluck="name"
 	):
 		journal = frappe.get_doc("Journal Entry", name)
 		journal.flags.ignore_permissions = True

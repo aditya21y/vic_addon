@@ -148,6 +148,27 @@
 		}
 		/* ruang buat footer tadi, biar baris terakhir isi dokumen gak ketiban */
 		.vic-pf { padding-bottom: 14mm; }
+
+		/* Nomor halaman waktu dicetak lewat tombol Print (print browser). Footer `position: fixed`
+		   di atas cuma satu elemen yang diulang di tiap halaman, jadi angka di dalamnya gak bisa
+		   beda per halaman - nempel di "01 of 01". Span angkanya disembunyiin, gantinya browser
+		   yang nulis nomor halaman di margin bawah kanan lewat `@page` margin box (Chrome/Edge
+		   131+). `decimal-leading-zero` bikin formatnya "01 of 02" kayak versi PDF.
+
+		   Gak ngaruh ke PDF: di jalur itu div `#footer-html` dicabut dari dalam `.vic-pf`, jadi
+		   selektor di bawah gak kena, dan wkhtmltopdf gak kenal margin box `@page`. */
+		.vic-pf #footer-html .vic-pageno { visibility: hidden; }
+		@page {
+			margin-bottom: 12mm;
+			@bottom-right {
+				content: "Page " counter(page, decimal-leading-zero) " of " counter(pages, decimal-leading-zero);
+				font-family: Arial, Helvetica, sans-serif;
+				font-size: 9px;
+				color: #000;
+				vertical-align: top;
+				padding-top: 2mm;
+			}
+		}
 	}
 </style>
 
