@@ -15,7 +15,8 @@
 	.vic-pf {
 		font-family: Arial, Helvetica, "Helvetica Neue", sans-serif;
 		font-size: 11px;
-		line-height: 1.45;
+		/* jarak antar baris dirapetin (dulu 1.45 - kerasa renggang kayak ada enter tiap baris) */
+		line-height: 1.25;
 	}
 	.vic-pf, .vic-pf td, .vic-pf th, .vic-pf div, .vic-pf span { color: #000 !important; }
 	.vic-pf table { border-collapse: collapse; width: auto; }
@@ -55,7 +56,7 @@
 		margin: 0 !important;
 	}
 	.vic-pf .company .name { font-size: 14px; font-weight: 700; }
-	.vic-pf .company .line { font-size: 9.5px; }
+	.vic-pf .company .line { font-size: 9.5px; line-height: 1.3; }
 	/* kotak judul, nomor & tanggal nempel persis di bawahnya */
 	.vic-pf .title-wrap { text-align: center; margin-top: 20px; }
 	.vic-pf .title-block { display: inline-block; text-align: left; }
@@ -88,7 +89,8 @@
 		padding: 6px 4px !important;
 		text-align: center !important;
 	}
-	.vic-pf .items td { padding: 8px 4px !important; }
+	/* jarak antar baris item dirapetin (dulu 8px atas-bawah, kerasa kayak ada enter tiap baris) */
+	.vic-pf .items td { padding: 4px 4px !important; }
 	/* Kolom Description: judul & isinya rata kiri (judul kolom lain tetap tengah). Selektornya
 	   lebih spesifik dari `.vic-pf .items th` di atas yang juga pakai !important, biar menang. */
 	.vic-pf .items th.left { text-align: left !important; }
@@ -183,10 +185,20 @@
 		<td class="company">
 			<div class="box">
 			<div class="name">{{ company.company_name | upper }}</div>
+			{#- Alamat dicetak satu paragraf (nyambung, kebungkus sendiri di lebar blok), bukan baris per
+			    field - kalau City dicetak sendiri dia turun ke baris baru padahal pendek. City / State /
+			    Pincode yang udah ketulis di Address Line (mis. "... Jakarta Barat, DKI Jakarta, 11730")
+			    gak diulang. -#}
 			{%- if address %}
-				<div class="line">{{ address.address_line1 }}</div>
-				{%- if address.address_line2 %}<div class="line">{{ address.address_line2 }}</div>{% endif %}
-				<div class="line">{{ [address.city, address.state, address.pincode] | select | join(", ") }}</div>
+				{%- set ns = namespace(parts=[], text="") %}
+				{%- for part in [address.address_line1, address.address_line2, address.city, address.state, address.pincode] %}
+					{%- set part = (part or "") | trim | trim(",") | trim %}
+					{%- if part and (part | lower) not in (ns.text | lower) %}
+						{%- set ns.parts = ns.parts + [part] %}
+						{%- set ns.text = ns.parts | join(", ") %}
+					{%- endif %}
+				{%- endfor %}
+				{%- if ns.text %}<div class="line">{{ ns.text }}</div>{% endif %}
 			{%- endif %}
 			{%- set phone = company.phone_no or (address.phone if address else None) %}
 			{%- if phone %}<div class="line">Phone : {{ phone }}</div>{% endif %}
