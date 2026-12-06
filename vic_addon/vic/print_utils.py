@@ -53,13 +53,27 @@ def get_invoice_print_name(doc, prefix="INV"):
 
 
 def swap_invoice_prefix(name, prefix):
-	"""Ganti prefix series Sales Invoice (`JAR`) di nomor dokumen; None kalau bukan series itu."""
-	from vic_addon.vic.naming import RETURN_PREFIX, VIC_SERIES
+	"""Ganti prefix series Sales Invoice di nomor dokumen; None kalau bukan series itu.
 
-	source = VIC_SERIES["Sales Invoice"][0] + "-"
-	for lead in (RETURN_PREFIX, ""):
-		if (name or "").startswith(lead + source):
-			return f"{lead}{prefix}-{name[len(lead + source):]}"
+	Prefix-nya ngikut setting naming series Sales Invoice (Document Naming Settings) - semua option
+	normalnya, plus `JAR` bawaan biar nomor lama tetap kebaca kalau prefix-nya pernah diganti."""
+	from vic_addon.vic.naming import (
+		RETURN_PREFIX,
+		VIC_SERIES,
+		get_configured_series,
+		get_series_head,
+		is_return_series,
+	)
+
+	options = get_configured_series("Sales Invoice")
+	heads = {get_series_head(o) for o in options if not is_return_series(o, options)}
+	heads.add(VIC_SERIES["Sales Invoice"][0])
+	# head terpanjang dicek duluan biar `JARX` gak kebaca sebagai `JAR`
+	for head in sorted(filter(None, heads), key=len, reverse=True):
+		source = head + "-"
+		for lead in (RETURN_PREFIX, ""):
+			if (name or "").startswith(lead + source):
+				return f"{lead}{prefix}-{name[len(lead + source):]}"
 
 	return None
 
@@ -301,7 +315,7 @@ def get_receipt_note(doc):
 	return frappe._dict(
 		rows=[row],
 		amount=amount,
-		in_words=doc.get("in_words") or frappe.utils.money_in_words(amount, doc.currency),
+		in_words=money_in_words(amount, doc.currency),
 		received_from=get_received_from(doc),
 		supplier=doc.supplier_name or doc.supplier,
 	)
@@ -338,7 +352,7 @@ def get_advance_payment_purchase(doc):
 	(dokumennya belum ada di tahap uang muka). RECEIVED FROM & AMOUNT + terbilang ngikut PO-nya.
 	"""
 	import frappe
-	from frappe.utils import flt, getdate, money_in_words
+	from frappe.utils import flt, getdate
 
 	if doc.reference_doctype != "Purchase Order" or not doc.reference_name:
 		frappe.throw(
@@ -491,6 +505,25 @@ def get_invoice_summary(doc, down_payment, delivery_notes):
 		account_name=company.company_name,
 		signer=company.get("custom_kwitansi_signer") or "",
 	)
+
+
+def money_in_words(amount, currency="IDR"):
+	"""Terbilang Inggris dengan mata uang di belakang: "IDR One Thousand only." (bawaan ERPNext)
+	-> "One Thousand Rupiah only". IDR ditulis Rupiah, mata uang lain kodenya (mis. "... USD only").
+
+	Kata-katanya tetap dari `frappe.utils.money_in_words` (format angka & sen ikut setting), cuma kode
+	mata uang di depan dipindah ke belakang.
+	"""
+	from frappe.utils import money_in_words as frappe_money_in_words
+
+	words = frappe_money_in_words(amount, currency)
+	if not words:
+		return ""
+
+	words = words.removesuffix(" only.").removesuffix(".")
+	words = words.removeprefix(f"{currency} ")
+	unit = "Rupiah" if currency == "IDR" else currency
+	return f"{words} {unit} only"
 
 
 def amount_in_english(amount, currency="IDR"):

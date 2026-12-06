@@ -18,9 +18,18 @@
 	{%- set _ = subject_lines.append(doc.custom_subject) -%}
 {%- endif -%}
 
+{#- TOP (term pembayaran) dicetak sebaris sama Subject, nempel di pojok kanan. Sumbernya sama kayak
+    Proforma Invoice dari Sales Order: Payment Terms Template di Sales Order. -#}
+{%- set top = (doc.get("payment_terms_template") or "") | trim -%}
+
 <style>
 	/* baris-baris Subject dipisah "\n", biar gak perlu nyuntik <br> dari data dokumen */
 	.vic-pf .subject { white-space: pre-line; }
+	/* Baris Subject selebar halaman biar TOP bisa nempel di pinggir kanan. Semua sel rata atas:
+	   Subject bisa sampai empat baris, TOP tetap sejajar baris pertamanya. */
+	.vic-pf .terms.subject-row { width: 100%; }
+	.vic-pf .terms.subject-row td { vertical-align: top; }
+	.vic-pf .terms.subject-row .top { width: 35%; text-align: right; padding-left: 12px; }
 	/* Tiga blok tanda tangan dipaksa selebar sepertiga halaman. Tanpa ini lebar kolomnya
 	   ngikut panjang tulisan, jadi "ACKNOWLEDGMENT" narik kolomnya sendiri jadi lebar dan
 	   kolom "SALES" kedempet. */
@@ -33,7 +42,9 @@
 </style>
 
 <div class="vic-pf">
-	{%- include "vic_addon/templates/print_formats/vic_letterhead.html" -%}
+	{#- Kop + judul + No./Date diulang di tiap halaman (lihat vic_page_header_start.html). Blok di
+	    bawahnya (Order To dst.) cuma di halaman pertama. -#}
+	{%- include "vic_addon/templates/print_formats/vic_page_header_start.html" -%}
 
 	<div class="title-wrap">
 		<div class="title-block">
@@ -52,13 +63,15 @@
 			</table>
 		</div>
 	</div>
+	{%- include "vic_addon/templates/print_formats/vic_page_header_end.html" -%}
 
-	<table class="terms">
-		{%- if subject_lines %}
+	<table class="terms subject-row">
+		{%- if subject_lines or top %}
 			<tr>
-				<td class="lbl">Subject</td>
-				<td class="sep">:</td>
+				<td class="lbl">{% if subject_lines %}Subject{% endif %}</td>
+				<td class="sep">{% if subject_lines %}:{% endif %}</td>
 				<td><div class="subject">{{ subject_lines | join("\n") }}</div></td>
+				<td class="top">{% if top %}<b>TOP</b> : {{ top }}{% endif %}</td>
 			</tr>
 		{%- endif %}
 	</table>
@@ -84,13 +97,14 @@
 				{%- endif %}
 				{%- for item in group.rows %}
 					{%- set ns.no = ns.no + 1 %}
-					{%- set brand, size = frappe.db.get_value("Item", item.item_code, ["brand", "custom_size"]) or (None, None) %}
+					{#- Brand gak dicetak terpisah: nama item udah diawali brand-nya (mis. "VK BIBCOCK ...",
+					    "DURA-PRESS ..."), kalau dicetak lagi di bawahnya jadi dobel. -#}
+					{%- set size = frappe.db.get_value("Item", item.item_code, "custom_size") %}
 					{%- set qty = item.qty | float %}
 					<tr>
 						<td class="num">{{ ns.no }}</td>
 						<td class="text">
 							<div class="desc">{{ get_item_description(item) }}</div>
-							{%- if brand %}<div>{{ brand }}</div>{% endif %}
 							{%- if size %}<div>Size : {{ size }}</div>{% endif %}
 						</td>
 						<td class="qty">{{ qty | int if qty == qty | round(0) else "%.2f" | format(qty) }} {{ item.uom }}</td>
@@ -120,5 +134,6 @@
 			</td>
 		</tr>
 	</table>
+	</td></tr></tbody></table>
 	{%- include "vic_addon/templates/print_formats/vic_footer.html" -%}
 </div>

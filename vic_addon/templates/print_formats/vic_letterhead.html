@@ -15,7 +15,8 @@
 	.vic-pf {
 		font-family: Arial, Helvetica, "Helvetica Neue", sans-serif;
 		font-size: 11px;
-		line-height: 1.45;
+		/* jarak antar baris dirapetin (dulu 1.45 - kerasa renggang kayak ada enter tiap baris) */
+		line-height: 1.25;
 	}
 	.vic-pf, .vic-pf td, .vic-pf th, .vic-pf div, .vic-pf span { color: #000 !important; }
 	.vic-pf table { border-collapse: collapse; width: auto; }
@@ -32,17 +33,26 @@
 	   dari ukuran asli gambar (243px) dan baru nyusutin gambarnya belakangan, jadi kalau cuma
 	   dibatesin tingginya, kolom alamat di sebelahnya kejatah kurang dan tulisannya kebungkus. */
 	.vic-pf .head .logo { width: 195px; }
-	.vic-pf .logo img { width: 185px; height: auto; }
+	.vic-pf .logo img { width: 185px; height: auto; display: block; }
+	/* Logo & blok alamat company sejajar: dua-duanya rata tengah (vertikal) satu sama lain, jadi
+	   tengah logo pas di tengah nama + alamat. `display: block` di gambar ngilangin celah baseline
+	   di bawah gambar inline yang bikin logo kelihatan agak turun. */
+	.vic-pf .head > tbody > tr > td.logo,
+	.vic-pf .head > tbody > tr > td.company,
+	.vic-pf .head > tr > td.logo,
+	.vic-pf .head > tr > td.company { vertical-align: middle; }
 	/* Blok alamat tetap nempel di pinggir kanan, tapi tulisannya rata kiri: yang didorong ke
 	   kanan kotaknya (.company), isinya (.box) dibikin rata kiri. Kalau `text-align: right`
 	   dipasang langsung ke tulisannya, tiap baris jadi mulai di tempat yang beda-beda. */
 	.vic-pf .company { text-align: right; }
-	/* Lebar bloknya dipatok: ada company yang alamatnya sebaris panjang banget, kalau dibiarin
-	   blok ini melar ke kiri sampai nabrak logo. Dengan lebar tetap, alamat panjang mecah ke
-	   bawah dan titik mulai tulisannya sama di semua dokumen.
-	   Pakai `width`, bukan `max-width`: mesin render PDF-nya nyusutin kotak inline-block ke
-	   ukuran isinya duluan, jadi batas atas doang gak pernah kepakai. */
-	.vic-pf .company .box { display: inline-block; text-align: left; width: 330px; }
+	/* Lebar blok alamat = lebar nama company: alamat yang lebih panjang dari nama company mecah
+	   ke bawah, gak melar ke kiri. Caranya kotaknya dibikin tabel selebar 1px - tabel gak bisa
+	   lebih sempit dari isi terlebarnya yang gak boleh dipotong, yaitu nama company (nowrap) -
+	   jadi lebarnya pas segitu dan baris alamat kebungkus di situ.
+	   Gak pakai `max-width` di inline-block: mesin render PDF-nya (wkhtmltopdf) nyusutin kotak
+	   inline-block ke ukuran isinya duluan, jadi batas atas doang gak pernah kepakai. */
+	.vic-pf .company .box { display: inline-table; text-align: left; width: 1px; }
+	.vic-pf .company .name { white-space: nowrap; }
 	/* Blok alamat company gak pernah bergaris. Class `box` juga dipakai print format lain buat
 	   kotak bergaris (mis. Customer / Delivered To di Delivery Order) - aturan di sini dikunci
 	   !important biar blok alamat di kop gak ikut kegaris di print mana pun. */
@@ -53,7 +63,7 @@
 		margin: 0 !important;
 	}
 	.vic-pf .company .name { font-size: 14px; font-weight: 700; }
-	.vic-pf .company .line { font-size: 9.5px; }
+	.vic-pf .company .line { font-size: 9.5px; line-height: 1.3; }
 	/* kotak judul, nomor & tanggal nempel persis di bawahnya */
 	.vic-pf .title-wrap { text-align: center; margin-top: 20px; }
 	.vic-pf .title-block { display: inline-block; text-align: left; }
@@ -86,7 +96,8 @@
 		padding: 6px 4px !important;
 		text-align: center !important;
 	}
-	.vic-pf .items td { padding: 8px 4px !important; }
+	/* jarak antar baris item dirapetin (dulu 8px atas-bawah, kerasa kayak ada enter tiap baris) */
+	.vic-pf .items td { padding: 4px 4px !important; }
 	/* Kolom Description: judul & isinya rata kiri (judul kolom lain tetap tengah). Selektornya
 	   lebih spesifik dari `.vic-pf .items th` di atas yang juga pakai !important, biar menang. */
 	.vic-pf .items th.left { text-align: left !important; }
@@ -98,10 +109,8 @@
 	   kertas. Kolom duit tetap rata kanan lewat `.money`. */
 	.vic-pf .items .qty { text-align: center; white-space: nowrap; }
 	.vic-pf .items .money { text-align: right; white-space: nowrap; }
-	/* description item selalu normal (gak tebal): tebal bawaan editor (<b>/<strong>) dinormalin.
-	   Judul kelompok (tr.group) beda - gayanya bebas ngikut styling field Text Editor-nya. */
-	.vic-pf .items .desc, .vic-pf .items .desc * { font-weight: 400; }
-	/* description item itu HTML dari editor - paragrafnya jangan nambah jarak */
+	/* description item itu HTML dari editor - gayanya (tebal/miring/garis bawah/font/warna) ngikut
+	   styling yang diketik user, sama kayak judul kelompok. Paragrafnya jangan nambah jarak. */
 	.vic-pf .items .desc p { margin: 0; }
 	/* Baris judul kelompok item: ngambil selebar tabel, gak dikasih border kanan-kiri biar kebaca
 	   sebagai pemisah, bukan baris item. Tampilannya (tebal/garis bawah/font/warna) 100% ngikut
@@ -124,6 +133,25 @@
 	.vic-pf .sign td { text-align: center; padding: 0 6px !important; }
 	.vic-pf .sign .role { padding-bottom: 58px; }
 	.vic-pf .note { margin-top: 12px; font-size: 10px; }
+	/* Kop (logo + alamat) + judul + No./Date diulang di tiap halaman (vic_page_header_start.html):
+	   bagian itu di <thead> tabel `.vic-page`, sisanya (Order To, item, tanda tangan) di <tbody>.
+	   Satu baris <tbody> itu isinya seluruh dokumen, jadi harus boleh kepotong antar halaman -
+	   CSS print bawaan Frappe ngasih `tr { page-break-inside: avoid }`, kalau dibiarin isinya
+	   kedorong utuh ke halaman 2 dan halaman 1 cuma kebagian kop. */
+	.vic-pf .vic-page { width: 100%; border-collapse: collapse; }
+	.vic-pf .vic-page > thead { display: table-header-group; }
+	.vic-pf .vic-page > thead > tr > td,
+	.vic-pf .vic-page > tbody > tr > td { padding: 0 !important; border: 0; vertical-align: top; }
+	.vic-pf .vic-page > tbody > tr { page-break-inside: auto !important; break-inside: auto !important; }
+	/* Blok header-nya sendiri: gak ikut ruang footer `.vic-pf` (padding bawah 14mm waktu print),
+	   cuma dikasih jarak dikit ke isi di bawahnya. Di PDF blok ini dirender terpisah sebagai
+	   header halaman (lihat vic_page_header_start.html). */
+	.vic-pf.vic-page-header { padding-bottom: 6px !important; }
+	/* Di PDF header dirender sebagai dokumen sendiri yang mulai persis di pinggir atas kertas (template
+	   header Frappe gak ngasih jarak), jadi dikasih jarak atas. Di print browser (header masih di
+	   dalam tabel `.vic-page`) gak perlu - halaman browser udah punya margin sendiri. */
+	.vic-pf.vic-page-header { padding-top: 8mm !important; }
+	.vic-page .vic-pf.vic-page-header { padding-top: 0 !important; }
 	/* Blok footer disembunyiin di layar biasa. Tempat dia yang bener itu margin bawah halaman,
 	   dan kalau dibiarin kelihatan dia cuma nemplok di bawah isi dokumen (nengah kalau isinya
 	   separuh halaman).
@@ -146,6 +174,27 @@
 		}
 		/* ruang buat footer tadi, biar baris terakhir isi dokumen gak ketiban */
 		.vic-pf { padding-bottom: 14mm; }
+
+		/* Nomor halaman waktu dicetak lewat tombol Print (print browser). Footer `position: fixed`
+		   di atas cuma satu elemen yang diulang di tiap halaman, jadi angka di dalamnya gak bisa
+		   beda per halaman - nempel di "01 of 01". Span angkanya disembunyiin, gantinya browser
+		   yang nulis nomor halaman di margin bawah kanan lewat `@page` margin box (Chrome/Edge
+		   131+). `decimal-leading-zero` bikin formatnya "01 of 02" kayak versi PDF.
+
+		   Gak ngaruh ke PDF: di jalur itu div `#footer-html` dicabut dari dalam `.vic-pf`, jadi
+		   selektor di bawah gak kena, dan wkhtmltopdf gak kenal margin box `@page`. */
+		.vic-pf #footer-html .vic-pageno { visibility: hidden; }
+		@page {
+			margin-bottom: 12mm;
+			@bottom-right {
+				content: "Page " counter(page, decimal-leading-zero) " of " counter(pages, decimal-leading-zero);
+				font-family: Arial, Helvetica, sans-serif;
+				font-size: 9px;
+				color: #000;
+				vertical-align: top;
+				padding-top: 2mm;
+			}
+		}
 	}
 </style>
 
@@ -160,10 +209,20 @@
 		<td class="company">
 			<div class="box">
 			<div class="name">{{ company.company_name | upper }}</div>
+			{#- Alamat dicetak satu paragraf (nyambung, kebungkus sendiri di lebar blok), bukan baris per
+			    field - kalau City dicetak sendiri dia turun ke baris baru padahal pendek. City / State /
+			    Pincode yang udah ketulis di Address Line (mis. "... Jakarta Barat, DKI Jakarta, 11730")
+			    gak diulang. -#}
 			{%- if address %}
-				<div class="line">{{ address.address_line1 }}</div>
-				{%- if address.address_line2 %}<div class="line">{{ address.address_line2 }}</div>{% endif %}
-				<div class="line">{{ [address.city, address.state, address.pincode] | select | join(", ") }}</div>
+				{%- set ns = namespace(parts=[], text="") %}
+				{%- for part in [address.address_line1, address.address_line2, address.city, address.state, address.pincode] %}
+					{%- set part = (part or "") | trim | trim(",") | trim %}
+					{%- if part and (part | lower) not in (ns.text | lower) %}
+						{%- set ns.parts = ns.parts + [part] %}
+						{%- set ns.text = ns.parts | join(", ") %}
+					{%- endif %}
+				{%- endfor %}
+				{%- if ns.text %}<div class="line">{{ ns.text }}</div>{% endif %}
 			{%- endif %}
 			{%- set phone = company.phone_no or (address.phone if address else None) %}
 			{%- if phone %}<div class="line">Phone : {{ phone }}</div>{% endif %}

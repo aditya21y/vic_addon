@@ -417,3 +417,184 @@ frappe.ui.form.on("Sales Order", {
 		});
 	},
 });
+
+// Download / Upload tabel Items: template-nya cuma kolom yang memang diisi user, bukan 90-an kolom
+// bawaan Frappe. Kolom lain (nama item, deskripsi, conversion factor, harga price list, warehouse, ...)
+// diisi server kayak Item Code dipilih manual (`get_uploaded_item_details` di vic/sales_order.py).
+// Rate / Description kosong -> dari master item; Delivery Date kosong -> Delivery Date SO. File hasil download
+// template lama (semua kolom) tetap bisa di-upload.
+const VIC_SO_UPLOAD_FIELDS = [
+	"item_code",
+	"description",
+	"custom_header",
+	"custom_pengerjaan",
+	"qty",
+	"uom",
+	"rate",
+	"delivery_date",
+	"custom_transaction_type",
+	"custom_is_additional_item",
+];
+const VIC_BULK_EDIT_HEADER_ROWS = 7; // sama dengan template bawaan Frappe
+
+frappe.ui.form.on("Sales Order", {
+	refresh(frm) {
+		const grid = frm.fields_dict.items && frm.fields_dict.items.grid;
+		if (!grid) return;
+		const $wrapper = $(grid.wrapper);
+		$wrapper.find(".grid-download").off("click").on("click", () => {
+			vic_download_items(frm);
+			return false;
+		});
+		$wrapper.find(".grid-upload").off("click").on("click", () => {
+			vic_upload_items(frm);
+			return false;
+		});
+	},
+});
+
+function vic_download_items(frm) {
+	const fields = VIC_SO_UPLOAD_FIELDS.map((f) => frappe.meta.get_docfield("Sales Order Item", f, frm.doc.name)).filter(Boolean);
+	const data = [
+		[__("Bulk Edit {0}", [__("Items")])],
+		fields.map((df) => __(df.label)),
+		fields.map((df) => df.fieldname),
+		fields.map((df) => {
+			let description = df.description || "";
+			if (df.fieldtype === "Date") description = frappe.boot.sysdefaults.date_format;
+			if (df.fieldtype === "Check") description = "1 / 0";
+			if (df.fieldtype === "Select") description = (df.options || "").split("\n").filter(Boolean).join(" / ");
+			return description;
+		}),
+		[__("The CSV format is case sensitive")],
+		[__("Do not edit headers which are preset in the template")],
+		["------"],
+	];
+	(frm.doc.items || []).forEach((d) => {
+		data.push(
+			fields.map((df) => {
+				const value = d[df.fieldname];
+				if (df.fieldtype === "Date" && value) return frappe.datetime.str_to_user(value);
+				if (["Text Editor", "Small Text", "Text"].includes(df.fieldtype) && value) return strip_html(value).trim();
+				return value === undefined || value === null ? "" : value;
+			})
+		);
+	});
+	frappe.tools.downloadify(data, null, __("Items"));
+}
+
+function vic_upload_items(frm) {
+	if (frm.doc.docstatus !== 0) return;
+
+	new frappe.ui.FileUploader({
+		as_dataurl: true,
+		allow_multiple: false,
+		restrictions: { allowed_file_types: [".csv"] },
+		on_success(file) {
+			const data = frappe.utils.csv_to_array(frappe.utils.get_decoded_string(file.dataurl));
+			if (data.length - VIC_BULK_EDIT_HEADER_ROWS > 5000) {
+				frappe.throw(__("Cannot import table with more than 5000 rows."));
+			}
+			const fieldnames = data[2] || [];
+			const rows = [];
+			data.slice(VIC_BULK_EDIT_HEADER_ROWS).forEach((row) => {
+				if (!row.some((v) => v)) return;
+				const d = {};
+				row.forEach((value, i) => {
+					// Excel sering nyisain spasi di depan/belakang (" PANEL-X ") -> Item Code gak ketemu
+					if (typeof value === "string") value = value.trim();
+					const df = frappe.meta.get_docfield("Sales Order Item", (fieldnames[i] || "").trim());
+					if (!df || value === "" || value === null || value === undefined) return;
+					d[df.fieldname] = vic_parse_upload_value(df, value);
+				});
+				if (!d.delivery_date && frm.doc.delivery_date) d.delivery_date = frm.doc.delivery_date;
+				rows.push(d);
+			});
+
+			const doc = Object.assign({}, frm.doc);
+			delete doc.items;
+			frappe.call({
+				method: "vic_addon.vic.sales_order.get_uploaded_item_details",
+				args: { doc, items: rows },
+				freeze: true,
+				freeze_message: __("Fetching item details..."),
+				callback(r) {
+					if (!r.message) return;
+					frm.clear_table("items");
+					r.message.forEach((values) => {
+						const row = frm.add_child("items");
+						// kolom kosong dibiarin pakai default baris baru (mis. Transaction Type = Mixed)
+						Object.entries(values).forEach(([k, v]) => {
+							if (v !== null && v !== undefined) row[k] = v;
+						});
+					});
+					frm.refresh_field("items");
+					frm.cscript.calculate_taxes_and_totals && frm.cscript.calculate_taxes_and_totals();
+					frm.dirty();
+					frappe.show_alert({ message: __("{0} rows uploaded", [r.message.length]), indicator: "green" });
+				},
+			});
+		},
+	});
+}
+
+function vic_parse_upload_value(df, value) {
+	if (df.fieldtype === "Date") return frappe.datetime.user_to_str(value);
+	if (["Int", "Check"].includes(df.fieldtype)) return cint(value);
+	if (["Float", "Currency", "Percent"].includes(df.fieldtype)) return flt(value);
+	return value;
+}
+
+// Sebelum save: baris yang Item Name / Description / UOM / Conversion Factor-nya masih kosong (mis.
+// hasil upload CSV) diisi dari master Item. Harus di sini, bukan cuma di server - Frappe ngecek field
+// wajib di browser dulu sebelum dokumennya dikirim. Server juga ngisi (fill_missing_item_fields).
+frappe.ui.form.on("Sales Order", {
+	validate(frm) {
+		// spasi di depan/belakang Item Code (copas dari Excel) bikin item-nya gak ketemu
+		(frm.doc.items || []).forEach((d) => {
+			if (typeof d.item_code === "string" && d.item_code !== d.item_code.trim()) {
+				d.item_code = d.item_code.trim();
+			}
+		});
+		const rows = (frm.doc.items || []).filter(
+			(d) => d.item_code && (!d.item_name || !d.description || !d.uom || !flt(d.conversion_factor))
+		);
+		if (!rows.length) return;
+
+		return frappe
+			.call({
+				method: "vic_addon.vic.sales_order.get_missing_item_fields",
+				args: {
+					rows: rows.map((d) => ({
+						name: d.name,
+						item_code: d.item_code,
+						item_name: d.item_name,
+						description: d.description,
+						uom: d.uom,
+						conversion_factor: d.conversion_factor,
+					})),
+				},
+			})
+			.then((r) => {
+				const missing = r.message || {};
+				if (missing.__not_found) {
+					frappe.validated = false;
+					frappe.msgprint({
+						title: __("Item Code not found"),
+						indicator: "red",
+						message:
+							__("These Item Codes do not exist in Item master. Create the Item or fix the code:") +
+							"<br>" +
+							missing.__not_found.map((c) => `<b>${frappe.utils.escape_html(c)}</b>`).join("<br>"),
+					});
+				}
+				rows.forEach((d) => {
+					const values = missing[d.name];
+					if (!values) return;
+					Object.assign(d, values);
+					d.stock_qty = flt(d.qty) * flt(d.conversion_factor);
+				});
+				frm.refresh_field("items");
+			});
+	},
+});

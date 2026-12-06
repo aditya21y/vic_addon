@@ -46,9 +46,25 @@ fixtures = [
 # app_include_js = "/assets/vic_addon/js/vic_addon.js"
 # badge angka notifikasi belum dibaca + pop-up & suara notifikasi baru (sidebar desk)
 # dialog Reason for Cancel sebelum dokumen transaksi dibatalin (form & bulk list view)
+#
+# `?v=<hash isi file>`: prod di belakang Cloudflare yang nge-cache /assets setahun, dan file di sini
+# gak lewat bench build (gak dapet nama ber-hash). Tanpa versi, JS baru gak nyampe ke browser walau
+# udah di-pull. Hash-nya dihitung waktu hooks di-load -> abis git pull perlu restart + clear-cache.
+def _versioned_asset(path):
+	import hashlib
+	import os
+
+	try:
+		with open(os.path.join(os.path.dirname(__file__), "public", path), "rb") as f:
+			version = hashlib.md5(f.read()).hexdigest()[:10]
+	except OSError:
+		version = "0"
+	return f"/assets/vic_addon/{path}?v={version}"
+
+
 app_include_js = [
-	"/assets/vic_addon/js/notification_badge.js",
-	"/assets/vic_addon/js/cancel_reason.js",
+	_versioned_asset("js/notification_badge.js"),
+	_versioned_asset("js/cancel_reason.js"),
 ]
 
 # include js, css files in header of web template
@@ -127,7 +143,8 @@ doctype_js.setdefault("Stock Entry", []).append("public/js/stock_entry.js")
 # PPN Tertunda: tombol bikin draft jurnal reklas ke PPN Masukan
 doctype_js["Purchase Invoice"].append("public/js/purchase_invoice.js")
 # DP Opening: centang Potong DP Opening -> tabel akun uang muka opening (vic/opening_dp.py)
-doctype_js["Purchase Invoice"].append("public/js/opening_dp.js")
+for doctype in ("Purchase Invoice", "Sales Invoice"):
+	doctype_js.setdefault(doctype, []).append("public/js/opening_dp.js")
 # Purchase Receipt cuma item + qty: total harga yang dimunculin ERPNext disembunyiin lagi
 doctype_js.setdefault("Purchase Receipt", []).append("public/js/purchase_receipt.js")
 # doctype_js = {"doctype" : "public/js/doctype.js"}
@@ -200,6 +217,7 @@ jinja = {
 		# term pembayaran > 20 karakter pindah ke Note di akhir tabel item
 		"vic_addon.vic.print_utils.split_payment_terms",
 		"vic_addon.vic.print_utils.terbilang",
+		"vic_addon.vic.print_utils.money_in_words",
 		# Receipt Note (Purchase Invoice, tanda terima tukar faktur): baris invoice, kotak RECEIVED FROM
 		"vic_addon.vic.print_utils.get_receipt_note",
 		"vic_addon.vic.print_utils.tanggal",
@@ -302,6 +320,8 @@ for doctype in ("Sales Order", "Purchase Order", "Delivery Note", "Purchase Rece
 
 # dropship bawaan ERPNext dimatiin, tipe pengiriman diambil dari field Transaction Type
 doc_events["Sales Order"]["validate"].append("vic_addon.vic.dropship.clear_delivered_by_supplier")
+# baris item yang Item Name / UOM / Conversion Factor-nya kosong (hasil upload CSV) diisi dari master Item
+doc_events["Sales Order"]["validate"].insert(0, "vic_addon.vic.sales_order.fill_missing_item_fields")
 
 
 # barang dropship keluar dari gudang transit, dan stoknya dimasukin dulu lewat
@@ -522,10 +542,17 @@ company_events = doc_events.setdefault("Company", {})
 if isinstance(company_events.get("validate"), str):
 	company_events["validate"] = [company_events["validate"]]
 company_events.setdefault("validate", []).append("vic_addon.vic.dp_item_invoice.validate_company_dp_accounts")
-# DP Opening: saldo uang muka pembelian go-live dipotong ke hutang invoice (vic/opening_dp.py)
-doc_events["Purchase Invoice"]["validate"].append("vic_addon.vic.opening_dp.validate_opening_dp")
-doc_events["Purchase Invoice"]["on_submit"].append("vic_addon.vic.opening_dp.make_opening_dp_journal")
-doc_events["Purchase Invoice"]["before_cancel"].append("vic_addon.vic.opening_dp.cancel_opening_dp_journal")
+# DP Opening: saldo uang muka go-live dipotong ke hutang (Purchase Invoice) / piutang (Sales Invoice)
+# lewat jurnal otomatis (vic/opening_dp.py)
+for doctype in ("Purchase Invoice", "Sales Invoice"):
+	events = doc_events[doctype]
+	for event in ("validate", "on_submit", "before_cancel"):
+		if isinstance(events.get(event), str):
+			events[event] = [events[event]]
+		events.setdefault(event, [])
+	events["validate"].append("vic_addon.vic.opening_dp.validate_opening_dp")
+	events["on_submit"].append("vic_addon.vic.opening_dp.make_opening_dp_journal")
+	events["before_cancel"].append("vic_addon.vic.opening_dp.cancel_opening_dp_journal")
 
 # Reason for Cancel: dokumen transaksi gak bisa dibatalin tanpa alasan (lihat vic/cancel_reason.py);
 # dicek paling awal sebelum hook before_cancel lainnya

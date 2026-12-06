@@ -44,13 +44,12 @@
 	.vic-pf .terms.ref { margin-top: 8px; width: 52%; table-layout: fixed; }
 	.vic-pf .terms.ref .lbl { width: 95px; }
 	.vic-pf .terms.ref td { overflow-wrap: anywhere; }
-	/* gambar logonya punya ruang kosong di atas (~25px setelah diperkecil), jadi dinaikin biar
-	   sejajar sama nama & alamat company di sebelahnya */
-	.vic-pf .head .logo img { margin-top: -20px; }
 </style>
 
 <div class="vic-pf">
-	{%- include "vic_addon/templates/print_formats/vic_letterhead.html" -%}
+	{#- Kop + judul + No./Date diulang di tiap halaman (lihat vic_page_header_start.html). Blok di
+	    bawahnya (Order To dst.) cuma di halaman pertama. -#}
+	{%- include "vic_addon/templates/print_formats/vic_page_header_start.html" -%}
 
 	<div class="title-wrap">
 		<div class="title-block">
@@ -69,6 +68,7 @@
 			</table>
 		</div>
 	</div>
+	{%- include "vic_addon/templates/print_formats/vic_page_header_end.html" -%}
 
 	<table class="parties">
 		<tr>
@@ -237,5 +237,6 @@
 			<td style="width: 70%"></td>
 		</tr>
 	</table>
+	</td></tr></tbody></table>
 	{%- include "vic_addon/templates/print_formats/vic_footer.html" -%}
 </div>

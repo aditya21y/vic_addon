@@ -491,49 +491,58 @@ ikut jalan (sisa DP yang dibalik di invoice retensi dikonversi pakai kurs DP-nya
 
 Penjualan masih IDR doang.
 
-#### DP Opening (uang muka pembelian dari saldo go-live)
+#### DP Opening (uang muka dari saldo go-live) — pembelian & penjualan
 
-Saldo uang muka pembelian waktu go-live cuma totalan per akun (gak ada rincian supplier). Saldo itu
-dipotong ke hutang Purchase Invoice lewat section **DP Opening** (di bawah DP Allocations):
+Saldo uang muka waktu go-live cuma totalan per akun (gak ada rincian supplier / customer). Saldo itu
+dipotong ke hutang **Purchase Invoice** atau piutang **Sales Invoice** lewat section **DP Opening** (di
+bawah DP Allocations):
 
 1. Saldo opening diinput lewat **Journal Entry opening** biasa (`Is Opening = Yes`), mis.
-   Dr 15001 Uang Muka Pembelian Barang / Cr Pembukaan Sementara.
-2. Di Purchase Invoice centang **Potong DP Opening** → muncul tabel **Opening DP Allocations**:
+   - pembelian: Dr 15001 Uang Muka Pembelian Barang / Cr Pembukaan Sementara
+   - penjualan: Dr Pembukaan Sementara / Cr 25001 Uang Muka Penjualan
+2. Di invoice centang **Potong DP Opening** → muncul tabel **Opening DP Allocations**:
 
 | Kolom | Isi |
 | --- | --- |
-| Account | semua akun aset (ledger, account type apa aja); yang punya saldo opening & akun "uang muka" di urutan atas, saldo opening-nya kelihatan di pilihan. Akun tanpa saldo opening ditolak waktu simpan |
-| Opening Balance | saldo opening akun itu (otomatis) |
-| Available | saldo opening − yang udah dipotong di Purchase Invoice lain yang submitted (otomatis) |
+| Account | Purchase Invoice: semua akun **aset**; Sales Invoice: semua akun **kewajiban** (ledger, account type apa aja). Yang punya saldo opening & akun "uang muka" di urutan atas, saldo opening-nya kelihatan di pilihan. Akun tanpa saldo opening / root type salah ditolak waktu simpan |
+| Opening Balance | saldo opening akun itu, ke arah saldo normalnya (aset: debit − kredit, kewajiban: kredit − debit) (otomatis) |
+| Available | saldo opening − yang udah dipotong di invoice lain yang submitted (otomatis) |
 | Allocated | nilai yang dipotong; default sisa saldo, maks sisa tagihan invoice |
 | Remarks | keterangan uang muka (mis. no. PO / invoice lama) — satu-satunya jejak punya siapa |
 
 3. Submit → **Journal Entry otomatis** (link-nya di dashboard invoice, label *DP Opening*):
 
 ```
+Purchase Invoice:
 Dr Hutang (supplier, against invoice ini)   1.800.000
     Cr 15001 Uang Muka Pembelian Barang          1.800.000
+
+Sales Invoice:
+Dr 25001 Uang Muka Penjualan                1.800.000
+    Cr Piutang (customer, against invoice ini)   1.800.000
 ```
 
-   Outstanding invoice turun, biaya / persediaan tetap penuh. Cancel invoice → jurnalnya ikut batal,
-   saldo akun balik.
+   Outstanding invoice turun, biaya / persediaan / pendapatan tetap penuh. Cancel invoice → jurnalnya
+   ikut batal, saldo akun balik.
 
 Validasi: Allocated gak boleh lebih dari Available, total gak boleh lebih dari sisa tagihan (grand total −
 DP Item DP yang dibalik), akun gak boleh dobel, invoice DP / retur gak bisa pakai ini.
 
 Catatan:
 - **PPN atas DP opening gak dihitung otomatis** — diedit sendiri di invoice kalau perlu.
-- Cuma invoice & akun **IDR** (saldo opening uang muka semuanya IDR).
-- Akun uang muka di COA prod bertipe `Payable`, jadi tiap baris jurnalnya wajib ada Supplier (jurnal
-  pemotongan otomatis pakai supplier invoice-nya). Untuk jurnal opening-nya juga wajib pilih supplier;
-  kalau gak mau, kosongin *Account Type* akun-akun itu dulu (selama gak dipakai fitur advance bawaan
-  ERPNext di Company).
-- Saldo per akun gak per supplier — sistem gak bisa nyegah uang muka supplier A kepotong ke invoice
-  supplier B; andelin kolom Remarks.
+- Cuma invoice & akun **IDR** (saldo opening uang muka semuanya IDR; akun valas 15005–15011 & 25003 gak
+  dipakai di sini).
+- Akun uang muka di COA prod bertipe `Payable` (15xxx) / `Receivable` (25xxx), jadi tiap baris jurnalnya
+  wajib ada party (jurnal pemotongan otomatis pakai supplier / customer invoice-nya). Untuk jurnal
+  opening-nya juga wajib pilih party; kalau gak mau, kosongin *Account Type* akun-akun itu dulu (selama
+  gak dipakai fitur advance bawaan ERPNext di Company).
+- Saldo per akun gak per supplier / customer — sistem gak bisa nyegah uang muka supplier A kepotong ke
+  invoice supplier B; andelin kolom Remarks.
 
 Kode: `vic_addon/vic/opening_dp.py`, `public/js/opening_dp.js`, child doctype **Opening DP Allocation**,
 field `custom_deduct_opening_dp` / `custom_opening_dp_allocations` / `custom_total_opening_dp_allocated`
-(Purchase Invoice) dan `custom_opening_dp_invoice` (Journal Entry).
+(Purchase Invoice & Sales Invoice), `custom_opening_dp_invoice` (Journal Entry → Purchase Invoice) dan
+`custom_opening_dp_sales_invoice` (Journal Entry → Sales Invoice).
 
 #### Retensi (invoice progress & invoice retensi) — penjualan & pembelian
 
@@ -2302,6 +2311,13 @@ Proforma yang dipotong DP) dibulatin persis kayak ERPNext ngebulatin Rounded Tot
 pakai pembulatan. Terbilangnya ikut angka yang dicetak. Helper: `get_grand_total` di
 `vic_addon/vic/print_utils.py`.
 
+**Terbilang Inggris: mata uang di belakang, IDR → RUPIAH.** ERPNext nulis `IDR One Thousand only.`;
+Purchase Order (VIC), Receipt Note, dan Advance Payment (Purchase) nyetak **ONE THOUSAND RUPIAH ONLY**
+(mata uang lain pakai kodenya, mis. `... USD ONLY`; sen ikut sebelum mata uang: `... AND TWENTY TWO SEN
+RUPIAH ONLY`). Helper Jinja `money_in_words` di `vic/print_utils.py` — kata-katanya tetap dari
+`frappe.utils.money_in_words`, cuma kode mata uangnya dipindah. Invoice (VIC) / Proforma Invoice
+(`amount_in_english`) dan Kwitansi (`terbilang`, bahasa Indonesia) udah dari dulu nulis Rupiah di belakang.
+
 **Diskon tambahan ikut kecetak, jadi baris di atas Grand Total nyambung.** Kalau dokumennya pakai
 Additional Discount, ringkasan total nyetak **Discount x%** (= Total − Net Total) dan **Total After
 Discount** (= Net Total), terus pajaknya pakai nilai **setelah diskon**
@@ -2421,6 +2437,11 @@ yang menjorok** — judul & item sama-sama mulai di kolom Description. Urutan ke
 pertamanya. Print format PO & Goods Received tetap satu tingkat (Header 1 aja, item juga gak menjorok).
 Implementasi: `vic_addon/vic/item_header.py` (`group_items` / `group_items_by_header`).
 
+Kelompoknya dibandingin dari **yang kelihatan**, bukan HTML mentah: beda spasi / `&nbsp;` di sekitar tag
+(mis. `</strong> </p>` vs `</strong></p>`) dianggap Header yang sama (`get_key`), dan judul yang dicetak
+HTML baris pertama kelompoknya. Dulu dibandingin persis, jadi dua baris dengan judul sama tapi beda satu
+spasi kecetak jadi dua kelompok (VPR-12260005: judul item 1 kecetak lagi di item 2).
+
 **Inquiry → Costing.** Supplier Quotation gak punya dua field ini, tapi tiap barisnya nyimpen link ke
 baris Inquiry asalnya (`request_for_quotation_item`, bawaan ERPNext). Jadi waktu Costing diisi lewat
 **Get Items from Supplier Quotation** (pilih SQTN maupun ambil termurah per Inquiry) atau **Create >
@@ -2431,10 +2452,11 @@ yang udah ada di Costing gak diubah, dan ganti SQTN di satu baris gak ngubah Hea
 
 Versi Excel Inquiry belum nampilin Header 1/Header 2.
 
-Di tabel item, **yang tebal cuma baris Header 1 & Header 2**. Baris item dicetak
-normal, termasuk tebal bawaan editor (`<b>`/`<strong>`) di Description — dinormalin lewat
-`.vic-pf .items .desc` di `templates/print_formats/vic_letterhead.html`, jadi berlaku ke semua
-print format VIC sekaligus. Judul kolom dan baris total tetap tebal.
+**Description item juga ngikut styling field-nya**, sama kayak Header 1 & 2: tebal, miring, garis
+bawah, font, ukuran, warna yang diketik user di editor Description kecetak apa adanya. Description
+yang polos kecetak normal. (Dulu tebal dari editor dinormalin paksa lewat `.vic-pf .items .desc` di
+`templates/print_formats/vic_letterhead.html` biar yang tebal cuma judul kelompok — aturan itu udah
+dicopot.) Berlaku ke semua print format VIC sekaligus. Judul kolom dan baris total tetap tebal.
 
 Jarak Header 1 → Header 2 dan Header 2 → item pertama **rapat kayak teks biasa** (padding di bawah judul
 dan di atas baris sesudahnya nol, di `vic_letterhead.html`, jadi berlaku ke semua print format VIC yang
@@ -2664,7 +2686,7 @@ blok-bloknya dipisah garis dobel.
 | --- | --- |
 | DATE / NO | Posting Date & nomor Purchase Invoice |
 | RECEIVED FROM | Kotak yang dicentang: invoice subkon (*Is Subcontracted*) atau Supplier Group-nya mengandung "subcon/subkon" → **Subcontractor**; Supplier Group "ekspedisi/expedi/forwarder/logistic/cargo" → **Expedite**; sisanya **Supplier**. Di bawahnya nama supplier |
-| AMOUNT / In Words | Rounded/Grand Total invoice + terbilangnya (`in_words`) |
+| AMOUNT / In Words | Rounded/Grand Total invoice + terbilangnya (`money_in_words`, mis. "Four Hundred Rupiah only") |
 | Invoice No. / Date | **Supplier Invoice No** & **Supplier Invoice Date** — dua-duanya **bisa diubah setelah submit** (property setter `allow_on_submit`). Kosong → dibiarin kosong buat ditulis tangan |
 | Nominal | Rounded/Grand Total |
 | Tax Invoice No. | Field baru **Nomor Faktur Pajak** (`custom_faktur_pajak_no`, di bawah Supplier Invoice Date, bisa diisi setelah submit) |

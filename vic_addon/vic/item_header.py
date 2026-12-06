@@ -36,6 +36,8 @@ PENGERJAAN = "custom_pengerjaan"
 # di mata user tetap nyimpen tag kosong (`<p></p>`, `<div><br></div>`, `&nbsp;`) - itu diperlakuin
 # kayak kosong biar baris itu ngewarisin Header di atasnya, bukan jadi judul kelompok hampa.
 _BLANK_HTML = re.compile(r"(?:&nbsp;|&#160;| |\s)+")
+# spasi di sekitar tag (mis. `</strong> </p>` vs `</strong></p>`) - gak kelihatan di print
+_SPACE_AROUND_TAG = re.compile(r"\s*(<[^>]+>)\s*")
 
 # doctype induk -> nama child table yang barisnya dikelompokin
 HEADER_TABLES = {
@@ -91,7 +93,7 @@ def split_by(rows, fieldname):
 	segments = []
 
 	for row in rows:
-		if not segments or get_value(row, fieldname) != get_value(segments[-1][-1], fieldname):
+		if not segments or get_key(row, fieldname) != get_key(segments[-1][-1], fieldname):
 			segments.append([])
 		segments[-1].append(row)
 
@@ -119,6 +121,14 @@ def get_header(row):
 	return get_value(row, FIELDNAME)
 
 
+def get_key(row, fieldname):
+	"""Pembanding kelompok: Header yang kelihatannya sama dianggap sama, walau HTML-nya beda spasi /
+	`&nbsp;` (mis. `</strong> </p>` vs `</strong></p>` - kejadian di VPR-12260005, judulnya kecetak dua
+	kali). Yang dicetak tetap HTML baris pertama kelompoknya."""
+	value = _BLANK_HTML.sub(" ", get_value(row, fieldname))
+	return _SPACE_AROUND_TAG.sub(r"\1", value).strip()
+
+
 def group_items(items):
 	"""Baris item -> daftar kelompok buat print format, urutannya ngikut kemunculan pertama.
 
@@ -131,15 +141,16 @@ def group_items(items):
 	tree = {}
 
 	for row in items or []:
-		tree.setdefault(get_header(row), {}).setdefault(get_value(row, PENGERJAAN), []).append(row)
+		tree.setdefault(get_key(row, FIELDNAME), {}).setdefault(get_key(row, PENGERJAAN), []).append(row)
 
 	groups = []
-	for pengiriman, pengerjaan_groups in tree.items():
-		for i, (pengerjaan, rows) in enumerate(pengerjaan_groups.items()):
+	for pengerjaan_groups in tree.values():
+		for i, rows in enumerate(pengerjaan_groups.values()):
 			groups.append(
 				frappe._dict(
-					pengiriman=pengiriman if i == 0 else "",
-					pengerjaan=pengerjaan,
+					# judul dari baris pertama kelompoknya (key-nya udah dinormalin, bukan buat dicetak)
+					pengiriman=get_header(rows[0]) if i == 0 else "",
+					pengerjaan=get_value(rows[0], PENGERJAAN),
 					rows=rows,
 				)
 			)
@@ -153,6 +164,6 @@ def group_items_by_header(items):
 	groups = {}
 
 	for row in items or []:
-		groups.setdefault(get_header(row), []).append(row)
+		groups.setdefault(get_key(row, FIELDNAME), []).append(row)
 
-	return list(groups.items())
+	return [(get_header(rows[0]), rows) for rows in groups.values()]
