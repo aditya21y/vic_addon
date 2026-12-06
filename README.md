@@ -458,6 +458,39 @@ tabel deskripsi penagihan khusus buat print (Opsi A di Excel).
 Implementasi: `vic_addon/vic/dp_item_invoice.py`, `vic_addon/public/js/dp_item_invoice.js`,
 child table **DP Allocation**.
 
+#### DP nominal & DP valas (pembelian)
+
+**DP Amount (nominal).** Di invoice DP pembelian ada field **DP Amount** (mata uang invoice, DPP). Diisi →
+nilai DP pakai nominal itu, DP Percentage dihitung balik buat info (mis. PO 10.000, DP Amount 5.500 →
+55%). Kosong → tetap porsi DP Term × Net Total PO. DP Term tetap wajib dipilih (penanda termin DP), dan
+total DP gak boleh lewat Net Total PO.
+
+**DP valas (mis. PO MYR).**
+
+- Company → section DP Invoice → tabel **Uang Muka Pembelian Valas**: mata uang → akun uang muka di mata
+  uang itu (MYR → 15006, USD → 15005, ...). Invoice DP valas otomatis pakai akun mata uangnya, jadi saldo
+  uang muka kecatat dalam valas. Invoice IDR tetap pakai field Uang Muka Pembelian.
+  Validasi: satu akun per mata uang, mata uang akun = mata uang baris, dan akunnya **gak boleh bertipe
+  Payable/Receivable** (akun ini dipakai di baris item invoice DP yang gak punya party) — kosongin
+  Account Type-nya dulu.
+- Supplier valas juga perlu mapping akun hutang valas (Supplier → Accounting → Party Account).
+- Reverse DP di invoice final: akun uang muka dibalik pakai **kurs invoice DP (historis)**, baris hutang
+  pakai kurs invoice final; selisihnya masuk **Exchange Gain / Loss Account** Company di jurnal yang sama.
+
+Contoh PO 10.000 MYR, DP 5.500 kurs 3.500, invoice final kurs 3.600:
+
+| Dokumen | Jurnal |
+| --- | --- |
+| Invoice DP | Dr 15006 Uang Muka MYR 5.500 (19.250.000) / Cr Hutang MYR 5.500 |
+| Invoice final | Dr Persediaan/Biaya 36.000.000 / Cr Hutang MYR 10.000 |
+| Reverse Journal | Dr Hutang MYR 5.500 (19.800.000) / Cr 15006 MYR 5.500 (19.250.000) / Cr Selisih Kurs 550.000 |
+
+Hutang invoice final tinggal 4.500 MYR, saldo 15006 bersih. Porsi DP default (Get DP Invoices) dihitung di
+mata uang transaksi, tabel DP Allocations tetap nampilin nilai base (IDR, kurs DP). Retensi pembelian valas
+ikut jalan (sisa DP yang dibalik di invoice retensi dikonversi pakai kurs DP-nya).
+
+Penjualan masih IDR doang.
+
 #### DP Opening (uang muka pembelian dari saldo go-live)
 
 Saldo uang muka pembelian waktu go-live cuma totalan per akun (gak ada rincian supplier). Saldo itu
@@ -490,7 +523,7 @@ DP Item DP yang dibalik), akun gak boleh dobel, invoice DP / retur gak bisa paka
 
 Catatan:
 - **PPN atas DP opening gak dihitung otomatis** — diedit sendiri di invoice kalau perlu.
-- Sementara cuma invoice & akun **IDR** (akun valas 15005–15011 belum bisa), sama kayak Reverse Journal DP.
+- Cuma invoice & akun **IDR** (saldo opening uang muka semuanya IDR).
 - Akun uang muka di COA prod bertipe `Payable`, jadi tiap baris jurnalnya wajib ada Supplier (jurnal
   pemotongan otomatis pakai supplier invoice-nya). Untuk jurnal opening-nya juga wajib pilih supplier;
   kalau gak mau, kosongin *Account Type* akun-akun itu dulu (selama gak dipakai fitur advance bawaan

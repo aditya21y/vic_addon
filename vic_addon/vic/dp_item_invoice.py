@@ -93,10 +93,26 @@ def set_dp_invoice(doc, method=None):
 	validate_order(doc, order, side)
 
 	term = get_term_row(order, doc.get("custom_dp_term"))
-	doc.custom_dp_percentage = term.invoice_portion
 
-	amount = flt(flt(order.net_total) * flt(term.invoice_portion) / 100, doc.precision("net_total"))
-	settings = get_dp_settings(doc.company, side)
+	# DP Amount (nominal, mata uang invoice) diisi -> dipakai apa adanya, persennya dihitung balik
+	# buat info; kosong -> porsi term x Net Total order
+	dp_amount = flt(doc.get("custom_dp_amount"))
+	if dp_amount < 0:
+		frappe.throw(_("DP Amount cannot be negative."))
+	if dp_amount:
+		amount = flt(dp_amount, doc.precision("net_total"))
+		doc.custom_dp_percentage = flt(amount / flt(order.net_total) * 100, 4) if flt(order.net_total) else 0
+		description = _("Down Payment {0} for {1}").format(
+			frappe.utils.fmt_money(amount, currency=doc.currency), order.name
+		)
+	else:
+		doc.custom_dp_percentage = term.invoice_portion
+		amount = flt(flt(order.net_total) * flt(term.invoice_portion) / 100, doc.precision("net_total"))
+		description = _("Down Payment {0}% for {1}").format(
+			frappe.format(term.invoice_portion, {"fieldtype": "Float"}), order.name
+		)
+
+	settings = get_dp_settings(doc.company, side, doc.currency)
 	item = frappe.get_cached_doc("Item", settings.item)
 
 	doc.set("items", [])
@@ -105,9 +121,7 @@ def set_dp_invoice(doc, method=None):
 		{
 			"item_code": item.name,
 			"item_name": item.item_name,
-			"description": _("Down Payment {0}% for {1}").format(
-				frappe.format(term.invoice_portion, {"fieldtype": "Float"}), order.name
-			),
+			"description": description,
 			"qty": 1,
 			"uom": item.stock_uom,
 			"stock_uom": item.stock_uom,
@@ -185,8 +199,8 @@ def validate_dp_total(doc, order, term, amount):
 		frappe.throw(
 			_("Total DP for {0} would be {1}, more than its Net Total {2}.").format(
 				order.name,
-				frappe.format(billed + amount, {"fieldtype": "Currency", "options": doc.currency}),
-				frappe.format(order.net_total, {"fieldtype": "Currency", "options": doc.currency}),
+				frappe.utils.fmt_money(billed + amount, currency=doc.currency),
+				frappe.utils.fmt_money(order.net_total, currency=doc.currency),
 			)
 		)
 
@@ -273,9 +287,15 @@ def get_dp_invoices(doctype, order, exclude=None, submitted_only=False):
 	)
 
 
-def get_dp_settings(company, side):
+def get_dp_settings(company, side, currency=None):
+	"""Item DP + akun uang muka. Pembelian valas (mis. MYR): akun dari tabel Uang Muka Pembelian
+	Valas di Company sesuai mata uang invoice, biar saldo uang mukanya kecatat di mata uang itu."""
 	values = frappe.get_cached_value("Company", company, ["custom_dp_item", side.company_account], as_dict=True)
 	item, account = values.custom_dp_item, values.get(side.company_account)
+
+	company_currency = frappe.get_cached_value("Company", company, "default_currency")
+	if side.party_type == "Supplier" and currency and currency != company_currency:
+		account = get_foreign_dp_account(company, currency)
 
 	if not (item and account):
 		frappe.throw(
@@ -290,6 +310,69 @@ def get_dp_settings(company, side):
 		frappe.throw(_("DP Item {0} must not be a stock item.").format(frappe.bold(item)))
 
 	return frappe._dict(item=item, account=account)
+
+
+FOREIGN_DP_TABLE = "custom_purchase_dp_accounts"
+
+
+def get_foreign_dp_account(company, currency):
+	"""Akun Uang Muka Pembelian buat mata uang `currency` dari tabel di Company."""
+	account = frappe.db.get_value(
+		"DP Account",
+		{"parenttype": "Company", "parent": company, "parentfield": FOREIGN_DP_TABLE, "currency": currency},
+		"account",
+	)
+	if not account:
+		frappe.throw(
+			_(
+				"Set the Uang Muka Pembelian account for currency {0} in Company {1} (table Uang Muka Pembelian Valas, section DP Invoice) first."
+			).format(frappe.bold(currency), frappe.bold(company)),
+			title=_("DP Invoice Not Set Up"),
+		)
+
+	account_currency = frappe.get_cached_value("Account", account, "account_currency")
+	company_currency = frappe.get_cached_value("Company", company, "default_currency")
+	if account_currency not in (currency, company_currency):
+		frappe.throw(
+			_("Account {0} is in {1}; the Uang Muka Pembelian account for {2} must be in {2} (or {3}).").format(
+				account, account_currency, currency, company_currency
+			)
+		)
+	return account
+
+
+def validate_company_dp_accounts(doc, method=None):
+	"""Hook `validate` Company: tabel Uang Muka Pembelian Valas - satu akun per mata uang, akun
+	company ini, mata uang akun = mata uang barisnya."""
+	seen = set()
+	for row in doc.get(FOREIGN_DP_TABLE) or []:
+		if row.currency in seen:
+			frappe.throw(_("Row #{0}: Currency {1} is listed twice.").format(row.idx, row.currency))
+		seen.add(row.currency)
+		if row.currency == doc.default_currency:
+			frappe.throw(
+				_("Row #{0}: {1} is the company currency - use the Uang Muka Pembelian field instead.").format(
+					row.idx, row.currency
+				)
+			)
+		account = frappe.get_cached_value(
+			"Account", row.account, ["company", "is_group", "account_currency"], as_dict=True
+		)
+		if not account or account.company != doc.name or account.is_group:
+			frappe.throw(_("Row #{0}: {1} is not a ledger account of this company.").format(row.idx, row.account))
+		if account.account_currency != row.currency:
+			frappe.throw(
+				_("Row #{0}: Account {1} is in {2}, not {3}.").format(
+					row.idx, row.account, account.account_currency, row.currency
+				)
+			)
+		# akun ini jadi akun baris item invoice DP; tipe Payable/Receivable bikin GL-nya minta party
+		if frappe.get_cached_value("Account", row.account, "account_type") in ("Payable", "Receivable"):
+			frappe.throw(
+				_(
+					"Row #{0}: Account {1} has Account Type {2}. Clear its Account Type first - the DP Invoice books this account on its item line, which cannot carry a party."
+				).format(row.idx, row.account, frappe.get_cached_value("Account", row.account, "account_type"))
+			)
 
 
 def get_withholding_category(item, doc, side):
@@ -389,12 +472,14 @@ def get_default_allocations(doc):
 		if not dp_invoices:
 			continue
 
-		order_net = flt(frappe.db.get_value(side.order_doctype, order, "base_net_total"))
+		# porsi dihitung di mata uang transaksi (order & invoice sama mata uangnya) - kalau pakai base,
+		# beda kurs order vs invoice valas bikin porsinya meleset
+		order_net = flt(frappe.db.get_value(side.order_doctype, order, "net_total"))
 		# baris RETENSI invoice retensi nempel ke SO cuma buat Connections - bukan tagihan barang
 		this_net = (
 			0
 			if doc.get("custom_is_retention")
-			else sum(get_row_base_net(doc, item) for item in doc.items if item.get(side.order_field) == order)
+			else sum(get_row_net(doc, item) for item in doc.items if item.get(side.order_field) == order)
 		)
 		billed_before = get_billed_before(doc, order, side)
 		total_dp = sum(flt(dp.base_net_total) for dp in dp_invoices)
@@ -432,13 +517,13 @@ def get_default_allocations(doc):
 	return rows
 
 
-def get_row_base_net(doc, item):
-	"""DPP baris (mata uang perusahaan). Dokumen baru di form bisa belum ngitung `base_net_amount`
+def get_row_net(doc, item):
+	"""DPP baris (mata uang transaksi). Dokumen baru di form bisa belum ngitung `net_amount`
 	(masih 0) - kalau gitu dihitung dari qty x rate, biar porsi DP-nya gak kebaca nol."""
-	if flt(item.get("base_net_amount")):
-		return flt(item.base_net_amount)
+	if flt(item.get("net_amount")):
+		return flt(item.net_amount)
 	rate = flt(item.get("net_rate")) or flt(item.get("rate"))
-	return flt(item.get("qty")) * rate * (flt(doc.get("conversion_rate")) or 1)
+	return flt(item.get("qty")) * rate
 
 
 def is_same_party(doc, dp_invoice, side):
@@ -447,7 +532,7 @@ def is_same_party(doc, dp_invoice, side):
 
 
 def get_billed_before(doc, order, side):
-	"""DPP order ini yang udah ditagih invoice progress lain yang submitted."""
+	"""DPP order ini (mata uang transaksi) yang udah ditagih invoice progress lain yang submitted."""
 	item = frappe.qb.DocType(f"{doc.doctype} Item")
 	parent = frappe.qb.DocType(doc.doctype)
 
@@ -455,7 +540,7 @@ def get_billed_before(doc, order, side):
 		frappe.qb.from_(item)
 		.inner_join(parent)
 		.on(parent.name == item.parent)
-		.select(Sum(item.base_net_amount))
+		.select(Sum(item.net_amount))
 		.where(
 			(item[side.order_field] == order)
 			& (parent.docstatus == 1)
@@ -516,20 +601,44 @@ def get_progress_invoices_using(doctype, dp_invoice):
 	]
 
 
-def get_dp_gl_lines(doctype, dp_invoice):
-	"""Baris GL invoice DP selain piutang/hutang-nya: `[(akun, cost center, debit - credit)]`
-	plus total DPP-nya (base)."""
-	rows = frappe.get_all(
+def get_dp_gl_entries(doctype, dp_invoice, party):
+	filters = {"voucher_type": doctype, "voucher_no": dp_invoice, "is_cancelled": 0}
+	filters["party"] = ["is", "set"] if party else ["is", "not set"]
+	return frappe.get_all(
 		"GL Entry",
-		filters={
-			"voucher_type": doctype,
-			"voucher_no": dp_invoice,
-			"is_cancelled": 0,
-			"party": ["is", "not set"],
-		},
-		fields=["account", "cost_center", "debit", "credit"],
+		filters=filters,
+		fields=[
+			"account",
+			"cost_center",
+			"debit",
+			"credit",
+			"debit_in_account_currency",
+			"credit_in_account_currency",
+		],
 	)
-	return [(row.account, row.cost_center, flt(row.debit) - flt(row.credit)) for row in rows]
+
+
+def get_dp_gl_lines(doctype, dp_invoice):
+	"""Baris GL invoice DP selain piutang/hutang-nya:
+	`[(akun, cost center, debit - credit base, debit - credit mata uang akun)]`."""
+	return [
+		(
+			row.account,
+			row.cost_center,
+			flt(row.debit) - flt(row.credit),
+			flt(row.debit_in_account_currency) - flt(row.credit_in_account_currency),
+		)
+		for row in get_dp_gl_entries(doctype, dp_invoice, party=False)
+	]
+
+
+def get_dp_party_value(doctype, dp_invoice):
+	"""Baris piutang/hutang invoice DP: `(debit - credit base, debit - credit mata uang akun)`."""
+	rows = get_dp_gl_entries(doctype, dp_invoice, party=True)
+	return (
+		sum(flt(row.debit) - flt(row.credit) for row in rows),
+		sum(flt(row.debit_in_account_currency) - flt(row.credit_in_account_currency) for row in rows),
+	)
 
 
 def compute_row_totals(dp_invoice, doctype, allocated):
@@ -540,7 +649,7 @@ def compute_row_totals(dp_invoice, doctype, allocated):
 
 	ratio = flt(allocated) / dp_net
 	# baris GL non-party itu sisi lawan piutang/hutang; jumlahnya = total tagihan DP (bertanda)
-	total = abs(sum(value for _account, _cc, value in get_dp_gl_lines(doctype, dp_invoice))) * ratio
+	total = abs(sum(line[2] for line in get_dp_gl_lines(doctype, dp_invoice))) * ratio
 	total = flt(total, 2)
 
 	return {"tax_amount": flt(total - flt(allocated), 2), "total_amount": total}
@@ -602,20 +711,51 @@ def validate_dp_allocations(doc, method=None):
 
 	doc.custom_total_dp_allocated = flt(sum(flt(row.total_amount) for row in rows), 2)
 
-	invoice_total = flt(doc.get("base_rounded_total") or doc.base_grand_total)
-	if doc.custom_total_dp_allocated > invoice_total + TOLERANCE:
-		frappe.throw(
-			_("Total DP reversed ({0}) is more than this invoice's total ({1}).").format(
-				doc.custom_total_dp_allocated, invoice_total
-			),
-			title=_("DP Over Allocated"),
-		)
+	company_currency = frappe.get_cached_value("Company", doc.company, "default_currency")
+	if doc.currency == company_currency:
+		invoice_total = flt(doc.get("base_rounded_total") or doc.base_grand_total)
+		if doc.custom_total_dp_allocated > invoice_total + TOLERANCE:
+			frappe.throw(
+				_("Total DP reversed ({0}) is more than this invoice's total ({1}).").format(
+					doc.custom_total_dp_allocated, invoice_total
+				),
+				title=_("DP Over Allocated"),
+			)
+	else:
+		# valas: dibandingin di mata uang invoice - nilai DP pakai kurs DP-nya sendiri
+		reversed_total = 0
+		for row in rows:
+			dp_net = flt(row.dp_amount)
+			if dp_net:
+				reversed_total += abs(get_dp_party_value(doc.doctype, row.dp_invoice)[1]) * flt(row.allocated_amount) / dp_net
+		invoice_total = flt(doc.get("rounded_total") or doc.grand_total)
+		if flt(reversed_total, 2) > invoice_total + TOLERANCE:
+			frappe.throw(
+				_("Total DP reversed ({0}) is more than this invoice's total ({1}).").format(
+					frappe.utils.fmt_money(reversed_total, currency=doc.currency),
+					frappe.utils.fmt_money(invoice_total, currency=doc.currency),
+				),
+				title=_("DP Over Allocated"),
+			)
 
 
 def validate_currency(doc, side):
+	"""Pembelian boleh valas (mis. MYR): DP-nya harus semata uang sama invoice ini. Penjualan masih
+	cuma mata uang perusahaan."""
 	company_currency = frappe.get_cached_value("Company", doc.company, "default_currency")
-	account_currency = frappe.get_cached_value("Account", doc.get(side.party_account), "account_currency")
 
+	if side.party_type == "Supplier":
+		for row in doc.get("custom_dp_allocations") or []:
+			currency = frappe.db.get_value(doc.doctype, row.dp_invoice, "currency")
+			if currency != doc.currency:
+				frappe.throw(
+					_("Row #{0}: DP Invoice {1} is in {2}, this invoice is in {3}.").format(
+						row.idx, row.dp_invoice, currency, doc.currency
+					)
+				)
+		return
+
+	account_currency = frappe.get_cached_value("Account", doc.get(side.party_account), "account_currency")
 	if doc.currency != company_currency or (account_currency and account_currency != company_currency):
 		frappe.throw(
 			_("DP reversal only supports invoices in the company currency ({0}) for now.").format(
@@ -625,13 +765,21 @@ def validate_currency(doc, side):
 
 
 def make_reverse_journal(doc, method=None):
-	"""Hook `on_submit` SI/PI progress: bikin & submit Reverse Journal DP-nya."""
+	"""Hook `on_submit` SI/PI progress: bikin & submit Reverse Journal DP-nya.
+
+	Valas (pembelian): akun uang muka dibalik pakai kurs invoice DP (kurs historis, nilai di GL-nya),
+	baris hutang pakai kurs invoice ini (ERPNext maksa kurs invoice buat baris yang nempel ke
+	invoice). Selisihnya masuk akun Laba/Rugi Selisih Kurs Company di jurnal yang sama, jadi hutang
+	invoice ini bersih di kursnya sendiri.
+	"""
 	rows = [row for row in doc.get("custom_dp_allocations") or [] if flt(row.allocated_amount) > TOLERANCE]
 	if doc.get("custom_is_dp") or not rows:
 		return
 
 	side = SIDES[doc.doctype]
+	company_currency = frappe.get_cached_value("Company", doc.company, "default_currency")
 	lines = {}
+	party_in_account_currency = 0
 
 	for row in rows:
 		dp_net = flt(frappe.db.get_value(doc.doctype, row.dp_invoice, "base_net_total"))
@@ -640,43 +788,81 @@ def make_reverse_journal(doc, method=None):
 
 		ratio = flt(row.allocated_amount) / dp_net
 		swap = get_reclassed_vat_swap(doc.doctype, row.dp_invoice)
-		for account, cost_center, value in get_dp_gl_lines(doc.doctype, row.dp_invoice):
-			key = (swap.get(account, account), cost_center)
+		for account, cost_center, base_value, account_value in get_dp_gl_lines(doc.doctype, row.dp_invoice):
+			line = lines.setdefault((swap.get(account, account), cost_center), [0, 0])
 			# dibalik: yang dulu dikredit sekarang didebit, dan sebaliknya
-			lines[key] = lines.get(key, 0) - value * ratio
+			line[0] -= base_value * ratio
+			line[1] -= account_value * ratio
+		party_in_account_currency -= get_dp_party_value(doc.doctype, row.dp_invoice)[1] * ratio
 
 	accounts = []
-	for (account, cost_center), value in lines.items():
-		value = flt(value, 2)
-		if not value:
+	multi_currency = False
+	for (account, cost_center), (base_value, account_value) in lines.items():
+		base_value = flt(base_value, 2)
+		if not base_value:
 			continue
+
+		account_currency = frappe.get_cached_value("Account", account, "account_currency") or company_currency
+		if account_currency == company_currency:
+			value, exchange_rate = base_value, 1
+		else:
+			multi_currency = True
+			value = flt(account_value, 2)
+			exchange_rate = base_value / account_value if account_value else 1
 
 		accounts.append(
 			{
 				"account": account,
 				"cost_center": cost_center,
+				"exchange_rate": exchange_rate,
 				"debit_in_account_currency": value if value > 0 else 0,
 				"credit_in_account_currency": -value if value < 0 else 0,
+				"debit": base_value if base_value > 0 else 0,
+				"credit": -base_value if base_value < 0 else 0,
 			}
 		)
 
 	if not accounts:
 		return
 
-	# baris piutang/hutang nyeimbangin, nempel ke invoice progress biar tagihannya berkurang
-	party_value = -flt(sum(row["debit_in_account_currency"] - row["credit_in_account_currency"] for row in accounts), 2)
+	cost_center = doc.get("cost_center") or frappe.get_cached_value("Company", doc.company, "cost_center")
+	others_base = flt(sum(row["debit"] - row["credit"] for row in accounts), 2)
+
+	# baris piutang/hutang, nempel ke invoice progress biar tagihannya berkurang
+	party_account = doc.get(side.party_account)
+	party_currency = frappe.get_cached_value("Account", party_account, "account_currency") or company_currency
+	if party_currency == company_currency:
+		party_value, party_rate = -others_base, 1
+	else:
+		multi_currency = True
+		party_value, party_rate = flt(party_in_account_currency, 2), flt(doc.conversion_rate) or 1
+	party_base = flt(party_value * party_rate, 2)
+
 	accounts.append(
 		{
-			"account": doc.get(side.party_account),
+			"account": party_account,
 			"party_type": side.party_type,
 			"party": doc.get(side.party_field),
 			"reference_type": doc.doctype,
 			"reference_name": doc.name,
-			"cost_center": doc.get("cost_center") or frappe.get_cached_value("Company", doc.company, "cost_center"),
+			"cost_center": cost_center,
+			"exchange_rate": party_rate,
 			"debit_in_account_currency": party_value if party_value > 0 else 0,
 			"credit_in_account_currency": -party_value if party_value < 0 else 0,
 		}
 	)
+
+	# selisih kurs DP (kurs historis) vs invoice ini
+	difference = flt(-(others_base + party_base), 2)
+	if difference:
+		accounts.append(
+			{
+				"account": get_exchange_gain_loss_account(doc.company),
+				"cost_center": cost_center,
+				"debit_in_account_currency": difference if difference > 0 else 0,
+				"credit_in_account_currency": -difference if difference < 0 else 0,
+			}
+		)
 
 	journal = frappe.get_doc(
 		{
@@ -684,6 +870,7 @@ def make_reverse_journal(doc, method=None):
 			"voucher_type": "Journal Entry",
 			"company": doc.company,
 			"posting_date": doc.posting_date,
+			"multi_currency": 1 if multi_currency else 0,
 			"user_remark": _("Reverse DP {0} against {1}").format(
 				", ".join(row.dp_invoice for row in rows), doc.name
 			),
@@ -701,6 +888,25 @@ def make_reverse_journal(doc, method=None):
 		indicator="green",
 		alert=True,
 	)
+
+
+def get_dp_rate(doctype, dp_invoice):
+	"""Kurs invoice DP (base / mata uang invoice) - buat ngonversi nilai DP base ke mata uang invoice."""
+	values = frappe.db.get_value(doctype, dp_invoice, ["net_total", "base_net_total"], as_dict=True)
+	if not values or not flt(values.net_total):
+		return 1
+	return flt(values.base_net_total) / flt(values.net_total)
+
+
+def get_exchange_gain_loss_account(company):
+	account = frappe.get_cached_value("Company", company, "exchange_gain_loss_account")
+	if not account:
+		frappe.throw(
+			_("Set the Exchange Gain / Loss Account in Company {0} first (needed to reverse a foreign currency DP).").format(
+				frappe.bold(company)
+			)
+		)
+	return account
 
 
 def get_reclassed_vat_swap(doctype, dp_invoice):

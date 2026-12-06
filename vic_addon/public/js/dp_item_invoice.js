@@ -39,13 +39,26 @@ Object.keys(DP_SIDE).forEach((doctype) => {
 			const term = (frm.__dp_terms || []).find((row) => row.label === frm.doc.custom_dp_term);
 			if (!term) return;
 
-			frm.set_value("custom_dp_percentage", term.portion);
+			// DP Amount (nominal) yang diisi tetap menang - persennya dihitung dari nominal itu
+			if (!flt(frm.doc.custom_dp_amount)) frm.set_value("custom_dp_percentage", term.portion);
 			if (term.used_in) {
 				frappe.msgprint({
 					title: __("DP Term Already Billed"),
 					indicator: "orange",
 					message: __("This term is already billed in {0}.", [term.used_in]),
 				});
+			}
+		},
+		// DP nominal (Purchase Invoice): persen = nominal / Net Total order (cuma info, server ngitung ulang)
+		custom_dp_amount(frm) {
+			const amount = flt(frm.doc.custom_dp_amount);
+			const term = (frm.__dp_terms || []).find((row) => flt(row.portion) > 0);
+			if (!amount) {
+				const selected = (frm.__dp_terms || []).find((row) => row.label === frm.doc.custom_dp_term);
+				frm.set_value("custom_dp_percentage", selected ? selected.portion : 0);
+			} else if (term) {
+				const order_net = (flt(term.amount) * 100) / flt(term.portion);
+				if (order_net) frm.set_value("custom_dp_percentage", (amount / order_net) * 100);
 			}
 		},
 	});

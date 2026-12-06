@@ -517,6 +517,11 @@ doc_events["Purchase Invoice"].setdefault("before_submit", []).append(
 doc_events["Purchase Invoice"].setdefault("before_update_after_submit", []).append(
 	"vic_addon.vic.purchase_invoice.validate_supplier_invoice_after_submit"
 )
+# Company: tabel Uang Muka Pembelian Valas (akun DP per mata uang) dicek waktu disimpan
+company_events = doc_events.setdefault("Company", {})
+if isinstance(company_events.get("validate"), str):
+	company_events["validate"] = [company_events["validate"]]
+company_events.setdefault("validate", []).append("vic_addon.vic.dp_item_invoice.validate_company_dp_accounts")
 # DP Opening: saldo uang muka pembelian go-live dipotong ke hutang invoice (vic/opening_dp.py)
 doc_events["Purchase Invoice"]["validate"].append("vic_addon.vic.opening_dp.validate_opening_dp")
 doc_events["Purchase Invoice"]["on_submit"].append("vic_addon.vic.opening_dp.make_opening_dp_journal")

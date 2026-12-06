@@ -210,17 +210,19 @@ def set_retention_invoice(doc):
 	# sisa DP order ini dibalik di invoice retensi (dokumen baru yang tabelnya masih kosong) - maksimal
 	# senilai retensinya, biar tagihannya gak minus kalau DP-nya belum habis kebalik di invoice progress
 	if doc.is_new() and not doc.get("custom_dp_allocations"):
-		from vic_addon.vic.dp_item_invoice import compute_row_totals, get_default_allocations
+		from vic_addon.vic.dp_item_invoice import compute_row_totals, get_default_allocations, get_dp_rate
 
+		# `remaining` di mata uang invoice, Allocated di base (kurs DP-nya) - dikonversi per DP
 		room = remaining
 		for row in get_default_allocations(doc):
-			allocated = min(flt(row["allocated_amount"]), room)
+			rate = get_dp_rate(doc.doctype, row["dp_invoice"])
+			allocated = min(flt(row["allocated_amount"]), room * rate)
 			if allocated <= TOLERANCE:
 				break
 			row["allocated_amount"] = flt(allocated, 2)
 			row.update(compute_row_totals(row["dp_invoice"], doc.doctype, row["allocated_amount"]))
 			doc.append("custom_dp_allocations", row)
-			room -= allocated
+			room -= allocated / rate
 
 	# Kalau ada DP yang dibalik di sini, pembulatan grand total dimatiin: DP yang dibalik ikut angka
 	# persis (mis. 2.830,50), jadi tagihannya juga harus persis - kalau dibulatin jadi 2.830, DP-nya
@@ -234,17 +236,23 @@ def set_retention_invoice(doc):
 def warn_unreversed_dp(doc, order):
 	"""Invoice retensi biasanya tagihan terakhir order-nya: kalau masih ada DP yang belum dibalik,
 	kasih tau - DP itu masih nyangkut di akun uang muka dan tagihannya bakal kebayar dobel."""
-	from vic_addon.vic.dp_item_invoice import get_allocated_elsewhere, get_dp_invoices
+	from vic_addon.vic.dp_item_invoice import get_allocated_elsewhere, get_dp_invoices, get_dp_rate
 
-	available = sum(
-		flt(dp.base_net_total) - get_allocated_elsewhere(doc.doctype, dp.name, doc.name)
-		for dp in get_dp_invoices(doc.doctype, order, submitted_only=True)
-	)
-	left = flt(available - sum(flt(row.allocated_amount) for row in doc.get("custom_dp_allocations") or []), 2)
+	# dihitung di mata uang invoice (DP valas dikonversi pakai kurs DP-nya sendiri)
+	allocated_here = {row.dp_invoice: flt(row.allocated_amount) for row in doc.get("custom_dp_allocations") or []}
+	left = 0
+	for dp in get_dp_invoices(doc.doctype, order, submitted_only=True):
+		base_left = (
+			flt(dp.base_net_total)
+			- get_allocated_elsewhere(doc.doctype, dp.name, doc.name)
+			- allocated_here.get(dp.name, 0)
+		)
+		left += base_left / get_dp_rate(doc.doctype, dp.name)
+	left = flt(left, 2)
 	if left > TOLERANCE:
 		frappe.msgprint(
 			_("DP of {0} still has {1} (DPP) not reversed after this invoice. Reverse it in a progress invoice, otherwise it is paid twice.").format(
-				order, frappe.format(left, {"fieldtype": "Currency", "options": doc.currency})
+				order, frappe.utils.fmt_money(left, currency=doc.currency)
 			),
 			title=_("DP Not Fully Reversed"),
 			indicator="orange",
