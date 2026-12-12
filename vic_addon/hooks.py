@@ -414,6 +414,15 @@ doc_events["Purchase Order"]["before_update_after_submit"].append(
 	"vic_addon.vic.vendor_deposit.validate_deposit_amount"
 )
 
+# Payment Terms Template SO / PO bisa diganti setelah submit, asal belum ada SI / PI (vic/payment_terms.py)
+for doctype in ("Sales Order", "Purchase Order"):
+	events = doc_events.setdefault(doctype, {})
+	if isinstance(events.get("before_update_after_submit"), str):
+		events["before_update_after_submit"] = [events["before_update_after_submit"]]
+	events.setdefault("before_update_after_submit", []).append(
+		"vic_addon.vic.payment_terms.update_payment_terms_after_submit"
+	)
+
 # Purchase Request dari Sales Order: nomor PO customer ikut kebawa
 doc_events["Material Request"] = {
 	"before_validate": "vic_addon.vic.material_request.set_customer_po_no",

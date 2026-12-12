@@ -6,7 +6,7 @@
 	- dicetak dari Quotation   -> field-nya dibaca dari dokumen itu sendiri
 	- dicetak dari Sales Order -> dibaca dari Quotation asalnya (nomornya nempel di baris item)
 -#}
-{%- set terms = ["valid_till", "custom_payment_terms", "custom_delivery_point", "custom_delivery_time", "custom_validity", "custom_subject", "custom_your_ref", "custom_sales_name", "owner"] -%}
+{%- set terms = ["custom_show_vat_for_wapu", "valid_till", "custom_payment_terms", "custom_delivery_point", "custom_delivery_time", "custom_validity", "custom_subject", "custom_your_ref", "custom_sales_name", "owner"] -%}
 {%- set quotation = doc.name if doc.doctype == "Quotation" else (doc.items[0].prevdoc_docname if doc.items and doc.items[0].prevdoc_docname else None) -%}
 {%- set source = frappe.db.get_value("Quotation", quotation, terms, as_dict=True) if quotation else None -%}
 {%- set valid_till = source.valid_till if source else None -%}
@@ -184,7 +184,9 @@
 	{#- WAPU: PPN dipungut pembeli, jadi tabel pajaknya kosong. Kalau Show VAT for WAPU dicentang,
 	    VAT 11% tetap dicetak (dihitung dari Net Total) dan ikut dijumlah ke Grand Total di kertas -
 	    dokumennya sendiri gak berubah. Kalau ada baris PPN di tabel, yang dipakai tetap baris itu. -#}
-	{%- set wapu_vat = frappe.utils.flt((doc.net_total | float) * 0.11, 2) if (doc.get("custom_show_vat_for_wapu") and not vat_rows) else 0 %}
+	{#- Dicetak dari Sales Order: centangnya diambil dari Quotation asalnya (SO udah gak punya field ini). -#}
+{%- set show_wapu_vat = doc.get("custom_show_vat_for_wapu") if doc.doctype == "Quotation" else (source.custom_show_vat_for_wapu if source else 0) %}
+{%- set wapu_vat = frappe.utils.flt((doc.net_total | float) * 0.11, 2) if (show_wapu_vat and not vat_rows) else 0 %}
 	<table class="totals">
 		<tr>
 			<td class="lbl">TOTAL PRICE</td>

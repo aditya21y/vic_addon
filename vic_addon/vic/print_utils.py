@@ -446,7 +446,8 @@ def get_invoice_summary(doc, down_payment, delivery_notes):
 		DOWN PAYMENT  = DPP uang muka yang dipotong (lihat pemanggilnya)
 		SUB TOTAL     = Net Total - Down Payment
 		PPN           = PPN dokumen, dihitung ulang sebanding Sub Total kalau ada DP;
-		                Show VAT for WAPU tanpa baris PPN -> 11% x Sub Total
+		                Show VAT for WAPU tanpa baris PPN -> VAT Amount (Print) di SI, kosong -> 11% x Sub
+		                Total dibulatin ke rupiah
 		GRAND TOTAL   = Sub Total + PPN, dibulatin kayak Rounded Total dokumennya (`get_grand_total`)
 
 	Rekening & penandatangan ikut setting Kwitansi di Company.
@@ -473,7 +474,9 @@ def get_invoice_summary(doc, down_payment, delivery_notes):
 	if vat_rows and down_payment and net_total:
 		vat = vat * sub_total / net_total
 	elif not vat_rows and doc.get("custom_show_vat_for_wapu"):
-		vat = sub_total * 0.11
+		# WAPU: nominal manual di Sales Invoice (VAT Amount (Print)) kalau diisi; kosong -> 11% Sub Total,
+		# dibulatin ke rupiah (PPN gak pakai koma)
+		vat = flt(doc.get("custom_wapu_vat_amount")) or flt(sub_total * 0.11, 0)
 
 	vat = flt(vat, doc.precision("total_taxes_and_charges"))
 	grand_total = get_grand_total(doc, flt(sub_total + vat, doc.precision("grand_total")))
