@@ -1,7 +1,7 @@
 """DP Opening: saldo uang muka dari go-live dipotong ke Purchase Invoice / Sales Invoice.
 
-Saldo uang muka waktu go-live masuk lewat jurnal opening (GL `is_opening = Yes`), cuma totalan per
-akun - gak ada rincian per supplier / customer. Biar saldo itu bisa motong hutang / piutang:
+Saldo uang muka waktu go-live masuk lewat jurnal opening (GL `is_opening = Yes`, atau jurnal yang
+lawannya akun Temporary Opening - lihat `opening_condition`), cuma totalan per akun - gak ada rincian per supplier / customer. Biar saldo itu bisa motong hutang / piutang:
 
 1. Centang **Potong DP Opening** di invoice -> muncul tabel **Opening DP Allocations**.
 2. Pilih akun uang muka (cuma akun yang punya saldo opening), isi nilai yang dipotong. Sisa saldo
@@ -61,9 +61,34 @@ def get_config(doctype):
 	return CONFIG[doctype]
 
 
+def opening_condition(gle, company):
+	"""GL Entry yang dihitung sebagai saldo opening: ditandain opening (`is_opening = Yes`), ATAU
+	vouchernya nyentuh akun Temporary Opening (account type Temporary) - jurnal saldo awal uang muka
+	per customer / supplier yang dibikin pakai voucher type Journal Entry biasa (gak dicentang
+	Is Opening) tetap kebaca."""
+	temp = frappe.qb.DocType("GL Entry")
+	temporary_accounts = frappe.get_all(
+		"Account", {"company": company, "account_type": "Temporary"}, pluck="name"
+	)
+	condition = gle.is_opening == "Yes"
+	if temporary_accounts:
+		opening_vouchers = (
+			frappe.qb.from_(temp)
+			.select(temp.voucher_no)
+			.distinct()
+			.where(
+				(temp.company == company)
+				& (temp.account.isin(temporary_accounts))
+				& (temp.is_cancelled == 0)
+			)
+		)
+		condition = condition | gle.voucher_no.isin(opening_vouchers)
+	return condition
+
+
 def get_opening_balance(company, account):
-	"""Saldo opening akun (jurnal opening yang gak dicancel), ke arah saldo normal akunnya:
-	debit - credit buat aset, credit - debit buat kewajiban."""
+	"""Saldo opening akun (lihat `opening_condition`, yang gak dicancel), ke arah saldo normal
+	akunnya: debit - credit buat aset, credit - debit buat kewajiban."""
 	gle = frappe.qb.DocType("GL Entry")
 	value = (
 		frappe.qb.from_(gle)
@@ -71,7 +96,7 @@ def get_opening_balance(company, account):
 		.where(
 			(gle.company == company)
 			& (gle.account == account)
-			& (gle.is_opening == "Yes")
+			& opening_condition(gle, company)
 			& (gle.is_cancelled == 0)
 		)
 	).run()
@@ -148,7 +173,7 @@ def account_query(doctype, txt, searchfield, start, page_len, filters):
 			.select(gle.account, Sum(gle.debit) - Sum(gle.credit))
 			.where(
 				(gle.company == company)
-				& (gle.is_opening == "Yes")
+				& opening_condition(gle, company)
 				& (gle.is_cancelled == 0)
 				& (gle.account.isin(accounts))
 			)
