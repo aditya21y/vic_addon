@@ -258,3 +258,142 @@ frappe.ui.form.on("Purchase Order", {
 		});
 	},
 });
+
+// Get Items From > Sales Order (per Customer): satu PO dari beberapa Sales Order customer yang sama.
+// User pilih customer -> daftar SO customer itu yang masih ada barang belum di-PO buat supplier ini ->
+// centang -> barisnya masuk ke tabel (lihat vic/sales_order.py `get_items_from_sales_orders`).
+frappe.ui.form.on("Purchase Order", {
+	refresh(frm) {
+		if (frm.doc.docstatus !== 0) return;
+		frm.add_custom_button(__("Sales Order (per Customer)"), () => open_sales_orders_dialog(frm), __("Get Items From"));
+	},
+});
+
+function open_sales_orders_dialog(frm) {
+	if (!frm.doc.supplier) {
+		frappe.msgprint(__("Select the Supplier first."));
+		return;
+	}
+
+	const dialog = new frappe.ui.Dialog({
+		title: __("Get Items from Sales Orders"),
+		size: "large",
+		fields: [
+			{
+				fieldname: "customer",
+				fieldtype: "Link",
+				options: "Customer",
+				label: __("Customer"),
+				reqd: 1,
+				default: frm.doc.customer,
+				onchange: () => load_sales_orders(frm, dialog),
+			},
+			{ fieldname: "orders", fieldtype: "HTML" },
+		],
+		primary_action_label: __("Get Items"),
+		primary_action() {
+			const sales_orders = dialog.fields_dict.orders.$wrapper
+				.find("input.vic-so:checked")
+				.map((_, el) => el.value)
+				.get();
+			if (!sales_orders.length) {
+				frappe.msgprint(__("Select at least one Sales Order."));
+				return;
+			}
+			frappe.call({
+				method: "vic_addon.vic.sales_order.get_items_from_sales_orders",
+				args: { purchase_order: frm.doc, sales_orders, customer: dialog.get_value("customer") },
+				freeze: true,
+				callback({ message }) {
+					if (!message) return;
+					apply_mapped_purchase_order(frm, message);
+					dialog.hide();
+				},
+			});
+		},
+	});
+	dialog.show();
+	load_sales_orders(frm, dialog);
+}
+
+function load_sales_orders(frm, dialog) {
+	const wrapper = dialog.fields_dict.orders.$wrapper;
+	const customer = dialog.get_value("customer");
+	if (!customer) {
+		wrapper.html(`<p class="text-muted">${__("Select a Customer to see its Sales Orders.")}</p>`);
+		return;
+	}
+	wrapper.html(`<p class="text-muted">${__("Loading...")}</p>`);
+	frappe
+		.xcall("vic_addon.vic.sales_order.get_sales_orders_for_customer", {
+			company: frm.doc.company,
+			customer,
+			supplier: frm.doc.supplier,
+			exclude_rows: (frm.doc.items || []).map((row) => row.sales_order_item).filter(Boolean),
+		})
+		.then((rows) => {
+			if (!rows.length) {
+				wrapper.html(`<p class="text-muted">${__("No Sales Order of this customer has items left to order.")}</p>`);
+				return;
+			}
+			const esc = frappe.utils.escape_html;
+			const body = rows
+				.map(
+					(row) => `<tr>
+						<td><input type="checkbox" class="vic-so" value="${esc(row.sales_order)}" ${row.items ? "" : "disabled"}></td>
+						<td>${esc(row.sales_order)}</td>
+						<td>${frappe.datetime.str_to_user(row.transaction_date)}</td>
+						<td>${esc(row.po_no || "")}</td>
+						<td>${esc(row.project || "")}</td>
+						<td class="text-right">${row.items}</td>
+						<td class="text-right">${row.other_supplier_items || ""}</td>
+					</tr>`
+				)
+				.join("");
+			wrapper.html(`
+				<p class="text-muted">${__("Only items for supplier {0} (or without a supplier) are added.", [esc(frm.doc.supplier)])}</p>
+				<table class="table table-bordered table-sm">
+					<thead><tr>
+						<th><input type="checkbox" class="vic-so-all"></th>
+						<th>${__("Sales Order")}</th><th>${__("Date")}</th><th>${__("Customer's PO")}</th>
+						<th>${__("Project")}</th><th class="text-right">${__("Items to Order")}</th>
+						<th class="text-right">${__("Other Supplier")}</th>
+					</tr></thead>
+					<tbody>${body}</tbody>
+				</table>`);
+			wrapper.find(".vic-so-all").on("change", (e) => {
+				wrapper.find("input.vic-so:not(:disabled)").prop("checked", e.target.checked);
+			});
+		});
+}
+
+// hasil server (dokumen PO) dimasukin ke form: baris diganti semua (baris lama ikut dibalikin
+// server), header yang diisi server (customer dropship, alamat kirim, project) ikut dipasang
+function apply_mapped_purchase_order(frm, doc) {
+	const skip = ["name", "parent", "parenttype", "parentfield", "idx", "doctype", "__islocal", "__unsaved", "docstatus"];
+	frm.clear_table("items");
+	(doc.items || []).forEach((row) => {
+		const values = {};
+		Object.keys(row).forEach((key) => {
+			if (!skip.includes(key) && row[key] !== null && row[key] !== undefined) values[key] = row[key];
+		});
+		frm.add_child("items", values);
+	});
+	[
+		"customer",
+		"customer_name",
+		"customer_contact_person",
+		"customer_contact_display",
+		"shipping_address",
+		"shipping_address_display",
+		"project",
+		"schedule_date",
+		"custom_transaction_type",
+	].forEach((field) => {
+		if (doc[field] && doc[field] !== frm.doc[field]) frm.doc[field] = doc[field];
+	});
+	frm.refresh_fields();
+	frm.dirty();
+	frm.cscript.calculate_taxes_and_totals && frm.cscript.calculate_taxes_and_totals();
+	frappe.show_alert({ message: __("Items added from Sales Orders"), indicator: "green" });
+}

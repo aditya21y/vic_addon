@@ -473,6 +473,218 @@ def set_supplier_quotation_details(purchase_order, sales_order, selection=None):
 
 
 # ---------------------------------------------------------------------------------------------
+# Satu PO dari beberapa Sales Order satu customer (tombol Get Items From > Sales Order (per Customer)
+# di form Purchase Order)
+# ---------------------------------------------------------------------------------------------
+
+
+def get_eligible_rows(sales_order, supplier, pending_qty, exclude_rows=()):
+	"""Baris SO yang bisa masuk PO supplier ini: masih ada sisa yang belum di-PO, belum ada di PO
+	yang lagi diisi, dan supplier barisnya (dari SQTN) kosong atau sama dengan supplier PO.
+
+	Balikin (baris yang bisa diambil, baris yang dilewatin karena supplier-nya beda)."""
+	eligible, other_supplier = [], []
+	for item in sales_order.items:
+		if item.name not in pending_qty or item.name in exclude_rows:
+			continue
+		if item.custom_supplier and supplier and item.custom_supplier != supplier:
+			other_supplier.append(item)
+			continue
+		eligible.append(item)
+	return eligible, other_supplier
+
+
+@frappe.whitelist()
+def get_sales_orders_for_customer(company, customer, supplier=None, exclude_rows=None):
+	"""Isi dialog: SO submitted customer ini yang masih punya baris belum di-PO buat supplier ini."""
+	frappe.has_permission("Sales Order", "read", throw=True)
+	exclude_rows = set(frappe.parse_json(exclude_rows) or [])
+
+	result = []
+	for name in frappe.get_all(
+		"Sales Order",
+		filters={
+			"company": company,
+			"customer": customer,
+			"docstatus": 1,
+			"status": ["not in", ["Closed", "On Hold", "Completed"]],
+		},
+		pluck="name",
+		order_by="transaction_date asc, name asc",
+	):
+		doc = frappe.get_doc("Sales Order", name)
+		eligible, other_supplier = get_eligible_rows(doc, supplier, get_pending_qty(doc), exclude_rows)
+		if not eligible and not other_supplier:
+			continue
+		result.append(
+			{
+				"sales_order": doc.name,
+				"transaction_date": doc.transaction_date,
+				"po_no": doc.po_no,
+				"project": doc.project,
+				"items": len(eligible),
+				"other_supplier_items": len(other_supplier),
+			}
+		)
+	return result
+
+
+SALES_ORDER_ITEM_MAP = {
+	"doctype": "Purchase Order Item",
+	"field_map": [
+		["name", "sales_order_item"],
+		["parent", "sales_order"],
+		["stock_uom", "stock_uom"],
+		["uom", "uom"],
+		["conversion_factor", "conversion_factor"],
+		["delivery_date", "schedule_date"],
+	],
+	"field_no_map": [
+		"rate",
+		"price_list_rate",
+		"item_tax_template",
+		"discount_percentage",
+		"discount_amount",
+		"pricing_rules",
+		"margin_type",
+		"margin_rate_or_amount",
+	],
+}
+
+
+@frappe.whitelist()
+def get_items_from_sales_orders(purchase_order, sales_orders, customer):
+	"""Tambah baris dari beberapa Sales Order (customer yang sama) ke PO yang lagi diisi di form.
+
+	Barisnya dipetain satu-satu (bukan `get_mapped_doc` Sales Order -> PO yang ikut nimpa header PO
+	kayak currency & kurs), terus diolah pakai helper tombol Purchase Order (per Supplier): sisa qty
+	yang belum di-PO, harga beli + link SQTN, tipe transaksi, alamat kirim customer buat dropship.
+	Baris yang supplier-nya (dari SQTN) beda sama supplier PO dilewatin. Balikin dokumen PO-nya.
+	"""
+	from frappe.model.mapper import map_child_doc
+
+	target = frappe.get_doc(frappe.parse_json(purchase_order))
+	if target.doctype != "Purchase Order" or target.docstatus != 0:
+		frappe.throw(_("Items can only be added to a draft Purchase Order."))
+	target.check_permission("write" if not target.is_new() else "create")
+
+	sales_orders = frappe.parse_json(sales_orders) or []
+	if not sales_orders:
+		frappe.throw(_("Select at least one Sales Order."))
+	if not target.supplier:
+		frappe.throw(_("Select the Supplier first."))
+
+	# PO ini cuma boleh isi satu customer - termasuk baris yang udah ada di tabelnya
+	existing_orders = {row.sales_order for row in target.items if row.get("sales_order")}
+	for name in existing_orders:
+		if frappe.db.get_value("Sales Order", name, "customer") != customer:
+			frappe.throw(
+				_("This Purchase Order already has items from {0}, which is for another customer.").format(name),
+				title=_("Different Customer"),
+			)
+
+	existing_rows = {row.sales_order_item for row in target.items if row.get("sales_order_item")}
+	transaction_date = getdate(target.transaction_date or frappe.utils.today())
+	new_rows, skipped = [], []
+
+	for name in sales_orders:
+		sales_order = frappe.get_doc("Sales Order", name)
+		sales_order.check_permission("read")
+		if sales_order.docstatus != 1:
+			frappe.throw(_("Sales Order {0} is not submitted.").format(name))
+		if sales_order.customer != customer or sales_order.company != target.company:
+			frappe.throw(
+				_("Sales Order {0} belongs to another customer or company.").format(name),
+				title=_("Different Customer"),
+			)
+
+		pending_qty = get_pending_qty(sales_order)
+		eligible, other_supplier = get_eligible_rows(sales_order, target.supplier, pending_qty, existing_rows)
+		skipped += [f"{name} #{item.idx} {item.item_code} ({item.custom_supplier})" for item in other_supplier]
+		if not eligible:
+			continue
+
+		# diolah di PO sementara biar helper-nya cuma nyentuh baris baru, bukan baris yang udah diisi user
+		temp = frappe.new_doc("Purchase Order")
+		temp.update(
+			{
+				"company": target.company,
+				"supplier": target.supplier,
+				"currency": target.currency,
+				"conversion_rate": target.conversion_rate,
+				"transaction_date": transaction_date,
+			}
+		)
+		for item in eligible:
+			row = map_child_doc(item, temp, SALES_ORDER_ITEM_MAP, sales_order)
+			row.qty = flt(item.qty) - flt(item.ordered_qty) / (flt(item.conversion_factor) or 1)
+			row.stock_qty = flt(item.stock_qty) - flt(item.ordered_qty)
+			row.project = sales_order.project
+
+		set_pending_qty(temp, pending_qty, {item.name for item in eligible})
+		set_supplier_quotation_details(temp, sales_order)
+		set_transaction_type_details(temp, sales_order)
+
+		# dropship: alamat kirim PO ikut customer
+		if temp.get("customer"):
+			for field in (
+				"customer",
+				"customer_name",
+				"customer_contact_person",
+				"customer_contact_display",
+				"shipping_address",
+				"shipping_address_display",
+			):
+				if temp.get(field):
+					target.set(field, temp.get(field))
+
+		for row in temp.items:
+			if not row.schedule_date or getdate(row.schedule_date) < transaction_date:
+				row.schedule_date = transaction_date
+			new_rows.append(row.as_dict())
+
+	if not new_rows:
+		frappe.throw(
+			_("No item left to order for supplier {0} in the selected Sales Orders.").format(target.supplier)
+			+ (("<br><br>" + _("Items for other suppliers:") + "<br>" + "<br>".join(skipped)) if skipped else ""),
+			title=_("Nothing to Add"),
+		)
+
+	# baris kosong bawaan form baru dibuang dulu
+	target.set("items", [row for row in target.items if row.get("item_code")])
+	skip_keys = {"name", "parent", "parenttype", "parentfield", "idx", "doctype", "__islocal"}
+	quoted_rates = {}
+	for values in new_rows:
+		row = target.append("items", {k: v for k, v in values.items() if k not in skip_keys})
+		if values.get("custom_supplier_quotation"):
+			quoted_rates[row.idx] = flt(values.get("rate"))
+
+	target.run_method("set_missing_values")
+	# set_missing_values bisa ngisi harga dari price list - harga SQTN yang menang
+	for row in target.items:
+		if row.idx in quoted_rates:
+			row.rate = quoted_rates[row.idx]
+
+	orders = {row.sales_order for row in target.items if row.get("sales_order")}
+	projects = {frappe.db.get_value("Sales Order", name, "project") for name in orders}
+	if not target.get("project") and len(projects) == 1 and None not in projects:
+		target.project = projects.pop()
+
+	target.schedule_date = min(getdate(row.schedule_date) for row in target.items if row.schedule_date)
+	set_transaction_type(target)
+	target.run_method("calculate_taxes_and_totals")
+
+	if skipped:
+		frappe.msgprint(
+			_("Skipped - these items are for another supplier:") + "<br>" + "<br>".join(skipped),
+			title=_("Items Skipped"),
+			indicator="orange",
+		)
+
+	return target.as_dict()
+
+
+# ---------------------------------------------------------------------------------------------
 # Tambah item ke Sales Order yang udah submit - cuma nambah, baris lama gak boleh diubah/dihapus
 # ---------------------------------------------------------------------------------------------
 

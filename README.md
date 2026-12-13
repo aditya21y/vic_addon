@@ -1138,6 +1138,34 @@ Implementasi: `vic_addon/vic/sales_order.py` + `vic_addon/vic/purchase_order.py`
 Belum: print format Proforma Invoice (di sheet masih "Awaiting"). Auto reserve stock pas SO
 submit / Purchase Receipt submit gak perlu custom, tinggal nyalain di Stock Settings.
 
+#### Purchase Order dari beberapa Sales Order (satu customer)
+
+Di Purchase Order draft: **Get Items From → Sales Order (per Customer)**.
+
+1. Isi Supplier di PO dulu, terus klik tombolnya → pilih **Customer**.
+2. Muncul daftar SO customer itu yang masih ada barang belum di-PO (No. SO, tanggal, PO customer, project,
+   jumlah item yang bisa diambil, jumlah item punya supplier lain). Centang SO-nya → **Get Items**.
+3. Baris yang belum di-PO masuk ke tabel; tiap baris tetap nempel ke SO-nya (`sales_order` /
+   `sales_order_item`), jadi ordered qty SO, cegah PO dobel, Connections, dan dropship DN/PR tetap jalan.
+
+Aturannya:
+
+| | |
+| --- | --- |
+| Customer | semua SO harus customer & company yang sama; PO yang udah ada baris dari customer lain ditolak |
+| Supplier | cuma baris yang supplier-nya (dari SQTN di SO) sama dengan supplier PO atau kosong; sisanya dilewatin & disebutin di pesan |
+| Qty | sisa yang belum masuk PO aktif (draft + submitted), sama kayak tombol PO (per Supplier) |
+| Harga | harga SQTN baris SO (kalau supplier & mata uangnya sama), selain itu price list |
+| Tipe transaksi | ikut baris SO; ada baris Dropship/Mixed → customer & alamat kirim PO diisi dari SO |
+| Required By | delivery date SO, yang udah lewat dimajuin ke tanggal PO |
+| Project | diisi kalau semua SO-nya project-nya sama |
+
+Bisa diulang di PO yang sama (nambah SO lain customer yang sama); baris yang udah ada di tabel gak ditarik
+lagi. Print format PO (VIC) gak nyetak nomor SO, jadi gak ada yang berubah di print.
+
+Kode: `get_sales_orders_for_customer` & `get_items_from_sales_orders` di `vic_addon/vic/sales_order.py`,
+dialog di `public/js/purchase_order.js`.
+
 #### Loan Memo (custom doctype)
 
 Nota peminjaman barang ke customer: barang dipinjemin dulu buat dicoba di lapangan, ujungnya
