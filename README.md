@@ -497,9 +497,15 @@ Saldo uang muka waktu go-live cuma totalan per akun (gak ada rincian supplier / 
 dipotong ke hutang **Purchase Invoice** atau piutang **Sales Invoice** lewat section **DP Opening** (di
 bawah DP Allocations):
 
-1. Saldo opening diinput lewat **Journal Entry opening** biasa (`Is Opening = Yes`), mis.
-   - pembelian: Dr 15001 Uang Muka Pembelian Barang / Cr Pembukaan Sementara
-   - penjualan: Dr Pembukaan Sementara / Cr 25001 Uang Muka Penjualan
+1. Saldo opening diinput lewat **Journal Entry**, mis.
+   - pembelian: Dr 15001 Uang Muka Pembelian Barang / Cr 71002 Temporary Opening
+   - penjualan: Dr 71002 Temporary Opening / Cr 25001 Uang Muka Penjualan
+
+   Yang dihitung saldo opening akun uang muka **cuma** jurnal yang `Is Opening = Yes` **atau** lewat akun
+   Temporary yang namanya "opening" / "pembukaan" (71002 TEMPORARY OPENING). Transaksi lain yang nyentuh
+   akun uang muka — invoice DP Item DP, reverse journal DP, Payment Entry, JE biasa, termasuk JE lewat
+   **71001 AYAT SILANG** (Temporary juga, tapi bukan opening) — **gak** nambah saldo opening, jadi gak bisa
+   ikut kepotong lewat Potong DP Opening.
 2. Di invoice centang **Potong DP Opening** → muncul tabel **Opening DP Allocations**:
 
 | Kolom | Isi |

@@ -63,13 +63,14 @@ def get_config(doctype):
 
 def opening_condition(gle, company):
 	"""GL Entry yang dihitung sebagai saldo opening: ditandain opening (`is_opening = Yes`), ATAU
-	vouchernya nyentuh akun Temporary Opening (account type Temporary) - jurnal saldo awal uang muka
-	per customer / supplier yang dibikin pakai voucher type Journal Entry biasa (gak dicentang
-	Is Opening) tetap kebaca."""
+	vouchernya nyentuh akun Temporary Opening - jurnal saldo awal uang muka per customer / supplier
+	yang dibikin pakai voucher type Journal Entry biasa (gak dicentang Is Opening) tetap kebaca.
+
+	Akun Temporary-nya cuma yang namanya "opening" / "pembukaan" (`get_opening_accounts`): akun
+	Temporary lain kayak Ayat Silang dipakai transaksi rutin - kalau ikut dihitung, jurnal biasa yang
+	lewat situ dan nyentuh akun uang muka bakal nambahin saldo opening."""
 	temp = frappe.qb.DocType("GL Entry")
-	temporary_accounts = frappe.get_all(
-		"Account", {"company": company, "account_type": "Temporary"}, pluck="name"
-	)
+	temporary_accounts = get_opening_accounts(company)
 	condition = gle.is_opening == "Yes"
 	if temporary_accounts:
 		opening_vouchers = (
@@ -84,6 +85,21 @@ def opening_condition(gle, company):
 		)
 		condition = condition | gle.voucher_no.isin(opening_vouchers)
 	return condition
+
+
+OPENING_ACCOUNT_WORDS = ("opening", "pembukaan")
+
+
+def get_opening_accounts(company):
+	"""Akun Temporary company ini yang khusus saldo awal (namanya ada "opening" / "pembukaan"),
+	mis. 71002 TEMPORARY OPENING - bukan 71001 AYAT SILANG."""
+	return [
+		row.name
+		for row in frappe.get_all(
+			"Account", {"company": company, "account_type": "Temporary"}, ["name", "account_name"]
+		)
+		if any(word in (row.account_name or "").lower() for word in OPENING_ACCOUNT_WORDS)
+	]
 
 
 def get_opening_balance(company, account):
