@@ -1956,21 +1956,36 @@ barisnya kecentang, dan kalaupun dipaksa, DN-nya keluar kosong. Selain disembuny
 juga dimatiin tiap Sales Order disimpan (sekalian dikasih pesan), buat jaga-jaga dokumen lama
 atau data hasil import. Yang dipakai cuma **Transaction Type** + **Supplier** di baris item.
 
-**Di PO yang punya baris Dropship atau Mixed**, tombol bawaan **Create > Purchase Receipt**
+**Gudang DN ditentuin jalurnya, bukan Transaction Type.** SO -> PO -> DN selalu keluar dari gudang
+dropship; barang yang diterima dulu lewat Purchase Receipt dikirim pakai DN dari **Sales Order**. Tipe di
+baris SO / PO cuma keterangan. Baris PO tanpa Sales Order gak bisa dibikinin DN. Kalau dua jalur digabung
+di satu DN, Purchase Receipt otomatis cuma dibikin buat baris yang dari PO.
+
+Gudang default tiap jalur (gudang dropship di baris SO / PO gak ikut kebawa ke jalur gudang sendiri):
+
+| Dibikin dari | Gudang |
+| --- | --- |
+| PO: Create > Delivery Note, plus PR otomatisnya | Gudang dropship |
+| PO: Create > Purchase Receipt | Gudang baris PO; kalau gudang dropship / kosong -> gudang default item / Stock Settings (Gudang Utama) |
+| SO: Create > Delivery Note | Per item, gudang tempat barangnya diterima (PR dicocokin lewat `so_detail`, dikurangin yang udah dikirim / diretur); diterima di beberapa gudang -> baris dipecah per gudang; belum ada PR -> gudang baris SO, aturan yang sama |
+
+Baris DN dari SO selalu ditandain `Reguler`, jadi gak bikin PR otomatis.
+
+**Di PO yang punya baris dari Sales Order**, tombol bawaan **Create > Purchase Receipt**
 disembunyiin (dia narik semua baris, termasuk yang gak pernah mampir ke gudang), diganti dua
 tombol yang dua-duanya lewat modal berisi baris + **qty yang bisa diedit**:
 
 | Tombol | Isinya | Qty awalnya |
 | --- | --- | --- |
-| **Create > Delivery Note** | Baris Dropship & Mixed | Sisa baris itu |
-| **Create > Purchase Receipt** | Baris Reguler & Mixed (Dropship gak ikut) | Sisa baris itu |
+| **Create > Delivery Note** | Semua baris dari Sales Order | Sisa baris itu |
+| **Create > Purchase Receipt** | Semua baris | Sisa baris itu |
 
 **Tarik banyak PO sekaligus dari Delivery Note.** Di DN draft ada tombol **Get Items From > Purchase
 Order (Dropship)**, dua langkah:
 
-1. pilih PO-nya (bisa banyak) — pilihannya PO submitted yang masih punya baris Dropship/Mixed belum
+1. pilih PO-nya (bisa banyak) — pilihannya PO submitted yang masih punya baris belum
    terkirim penuh, disaring ke customer DN kalau udah keisi;
-2. tabel baris Dropship & Mixed dari semua PO itu (PO, SO, item, tipe, Order Qty, **Qty** yang bisa
+2. tabel baris dari semua PO itu (PO, SO, item, tipe, Order Qty, **Qty** yang bisa
    diedit — baris Mixed dipecah di sini), centang yang dikirim → **Get Items**.
 
 Barisnya **ditambahin** ke DN yang lagi dibuka: dirakit lewat Sales Order masing-masing (baris PO
@@ -2680,6 +2695,16 @@ tanda tangan), bedanya:
 - item yang **gak Maintain Stock** (jasa, ongkir, Item DP, dll) gak dicetak — dicek dari master
   Item (`is_stock_item`), nomor urutnya cuma ngitung barang stok;
 - tabelnya **rata**, tanpa judul Header 2 / Header 1.
+
+**Delivery Note Manual** — surat jalan per pengiriman. Delivery Note asli dipakai buat BAST; kalau
+barangnya dikirim beberapa kali, tiap pengiriman dicetak dari DN Manual (**Create > Delivery Note Manual**
+di Delivery Note submitted). Cuma buat print: gak nyentuh stok / jurnal, gak perlu submit.
+
+- Nomornya nomor DN + urutan dibikinnya: `VDO-11260001-1`, `VDO-11260001-2`, dst.
+- Isinya **sisa** barang yang belum masuk DN Manual lain (per baris DN, termasuk Serial No). Qty bisa
+  dikurangin; lebih dari sisa ditolak. DN Manual dihapus -> qty-nya bisa ditarik lagi.
+- Print format **Delivery Order (Manual)** nge-include template Delivery Order, jadi bentuknya selalu sama.
+- File: `vic_addon/vic/doctype/delivery_note_manual/`, `vic_addon/vic/print_format/delivery_order_manual/`.
 
 Catatan: Product Bundle (item induknya non-stok) ikut kesaring — kalau nanti dipakai, isi
 bundle-nya (`packed_items`) perlu ditambahin. File: `vic_addon/vic/print_format/delivery_order_stock/`.

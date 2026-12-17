@@ -646,9 +646,15 @@ override_doctype_class = {
 # PO dropship: Delivery Note-nya ikut nongol di tab Connections
 override_doctype_dashboards = {
 	"Purchase Order": "vic_addon.vic.purchase_order.get_dashboard_data",
+	# DN Manual (print per pengiriman) nongol di Connections Delivery Note
+	"Delivery Note": "vic_addon.vic.doctype.delivery_note_manual.delivery_note_manual.get_delivery_note_dashboard",
 }
 
 override_whitelisted_methods = {
+	# DN dari Sales Order & PR dari Purchase Order: barangnya lewat gudang sendiri (Gudang Utama), gudang
+	# dropship di baris SO/PO gak ikut kebawa. DN dropship dibikin dari PO (vic/dropship.py)
+	"erpnext.selling.doctype.sales_order.sales_order.make_delivery_note": "vic_addon.vic.dropship.make_delivery_note_from_sales_order",
+	"erpnext.buying.doctype.purchase_order.purchase_order.make_purchase_receipt": "vic_addon.vic.dropship.make_purchase_receipt_from_purchase_order",
 	# Update Items di Sales Order submitted: cuma boleh nambah baris, baris lama gak boleh diubah/dihapus
 	"erpnext.controllers.accounts_controller.update_child_qty_rate": "vic_addon.vic.sales_order.update_child_qty_rate",
 	# tombol Create Payment Entry di DP Invoice, biar tabel pajak DP langsung keisi di form

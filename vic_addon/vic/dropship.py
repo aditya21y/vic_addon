@@ -23,6 +23,7 @@ from vic_addon.vic.serial_no import (
 	set_serial_nos_on_delivery_note,
 	set_serial_nos_on_receipt,
 )
+from vic_addon.vic.warehouse import get_default_warehouse
 
 DROPSHIP = "Dropship"
 REGULER = "Reguler"
@@ -183,6 +184,197 @@ def get_dropship_warehouse(company):
 	return warehouse
 
 
+def get_own_warehouse(item_code, company, warehouse=None):
+	"""Gudang sendiri buat barang yang gak dropship.
+
+	Baris SO / PO sering keisi gudang dropship (barangnya direncanain dikirim supplier). Begitu
+	barangnya ternyata masuk gudang dulu, gudang itu gak berlaku lagi - diganti gudang default item /
+	Stock Settings (Gudang Utama). Gudang lain yang dipilih user dibiarin.
+	"""
+	if warehouse and warehouse != get_dropship_warehouse(company):
+		return warehouse
+
+	return get_default_warehouse(item_code, company) or warehouse
+
+
+def as_document(target_doc):
+	"""Dokumen tujuan mapper: dari form datangnya JSON, dan boleh belum disimpan."""
+	if isinstance(target_doc, str):
+		target_doc = frappe.parse_json(target_doc)
+	return frappe.get_doc(target_doc) if isinstance(target_doc, dict) else target_doc
+
+
+def set_own_warehouse(doc, rows):
+	"""Baris `rows` jadi Reguler dan pakai gudang sendiri."""
+	for item in rows:
+		item.custom_transaction_type = REGULER
+		item.warehouse = get_own_warehouse(item.item_code, doc.company, item.warehouse)
+
+	if doc.get("set_warehouse") == get_dropship_warehouse(doc.company):
+		doc.set_warehouse = None
+	set_transaction_type(doc)
+
+
+def get_received_stock(sales_order_items, company):
+	"""Barang tiap baris Sales Order yang masih ada di gudang: `{baris SO: {gudang: qty stok}}`.
+
+	Diterima di Purchase Receipt (baris PR nyimpen baris SO-nya di `sales_order_item`), dikurangin
+	yang diretur ke supplier dan yang udah dikirim dari gudang itu (`so_detail` di Delivery Note).
+	Urut dari yang diterima duluan. PR dropship gak diitung - barangnya udah keluar lagi. Gudang yang
+	isinya udah habis tetap ada dengan qty 0.
+	"""
+	if not sales_order_items:
+		return {}
+
+	pr = frappe.qb.DocType("Purchase Receipt")
+	item = frappe.qb.DocType("Purchase Receipt Item")
+	received = (
+		frappe.qb.from_(item)
+		.join(pr)
+		.on(pr.name == item.parent)
+		.select(item.name, item.sales_order_item, item.warehouse, item.stock_qty)
+		.where(
+			(pr.docstatus == 1)
+			& (pr.is_return == 0)
+			& (item.sales_order_item.isin(sales_order_items))
+			& (item.warehouse.isnotnull())
+			& (item.warehouse != get_dropship_warehouse(company))
+		)
+		.orderby(pr.posting_date)
+		.orderby(pr.creation)
+		.orderby(item.idx)
+	).run(as_dict=True)
+
+	# dihitung dari dokumen returnya, bukan `returned_qty` di baris PR: kolom itu gak keupdate kalau
+	# returnya dibikin & disubmit lewat kode tanpa dimuat ulang (status_updater dipasang di __init__)
+	returned = {}
+	if received:
+		for row in frappe.get_all(
+			"Purchase Receipt Item",
+			filters={"purchase_receipt_item": ["in", [row.name for row in received]], "docstatus": 1},
+			fields=["purchase_receipt_item", "stock_qty"],
+		):
+			returned[row.purchase_receipt_item] = returned.get(row.purchase_receipt_item, 0) + abs(flt(row.stock_qty))
+
+	stock = {}
+	for row in received:
+		warehouses = stock.setdefault(row.sales_order_item, {})
+		warehouses[row.warehouse] = (
+			warehouses.get(row.warehouse, 0) + flt(row.stock_qty) - returned.get(row.name, 0)
+		)
+
+	# retur DN qty-nya minus, jadi dijumlah langsung udah bersih
+	delivered = frappe.get_all(
+		"Delivery Note Item",
+		filters={"so_detail": ["in", sales_order_items], "docstatus": 1},
+		fields=["so_detail", "warehouse", "stock_qty"],
+	)
+	for row in delivered:
+		if row.warehouse in stock.get(row.so_detail, {}):
+			stock[row.so_detail][row.warehouse] -= flt(row.stock_qty)
+
+	return {
+		key: {warehouse: max(qty, 0) for warehouse, qty in warehouses.items()}
+		for key, warehouses in stock.items()
+	}
+
+
+def split_by_received_warehouse(item, warehouses):
+	"""Bagi qty satu baris DN ke gudang tempat barangnya diterima: `[(gudang, qty)]`.
+
+	Total qty-nya gak berubah. Qty yang lebih dari isi gudang (barangnya belum dateng semua) ikut
+	gudang terakhir yang kepakai, biar user yang nyesuain.
+	"""
+	factor = flt(item.conversion_factor) or 1
+	precision = item.precision("qty")
+	left = flt(item.qty, precision)
+	parts = []
+	for warehouse, stock_qty in warehouses.items():
+		qty = flt(min(left, stock_qty / factor), precision)
+		if qty <= 0:
+			continue
+		parts.append([warehouse, qty])
+		warehouses[warehouse] = stock_qty - qty * factor
+		left = flt(left - qty, precision)
+
+	if not parts:
+		return [[list(warehouses)[-1], flt(item.qty, precision)]]
+	parts[-1][1] = flt(parts[-1][1] + left, precision)
+	return parts
+
+
+def apply_received_warehouses(delivery_note, rows):
+	"""Gudang tiap baris DN diisi dari Purchase Receipt-nya; barang yang diterima di beberapa gudang
+	barisnya dipecah per gudang."""
+	stock = get_received_stock([item.so_detail for item in rows if item.so_detail], delivery_note.company)
+	items, added = [], []
+	for item in delivery_note.items:
+		items.append(item)
+		if not any(item is row for row in rows):
+			continue
+		added.append(item)
+		if not stock.get(item.so_detail):
+			continue
+
+		parts = split_by_received_warehouse(item, stock[item.so_detail])
+		item.warehouse, item.qty = parts[0]
+		for warehouse, qty in parts[1:]:
+			extra = frappe.copy_doc(item)
+			extra.warehouse, extra.qty = warehouse, qty
+			items.append(extra)
+			added.append(extra)
+
+	if len(items) != len(delivery_note.items):
+		for idx, item in enumerate(items, start=1):
+			item.idx = idx
+		delivery_note.items = items
+		delivery_note.run_method("calculate_taxes_and_totals")
+
+	return added
+
+
+@frappe.whitelist()
+def make_delivery_note_from_sales_order(source_name, target_doc=None, kwargs=None):
+	"""Pengganti `make_delivery_note` bawaan (Create > Delivery Note di Sales Order, dan Get Items From
+	> Sales Order di Delivery Note): barangnya dari gudang sendiri, bukan gudang dropship.
+
+	Gudangnya per baris ngikut Purchase Receipt barang itu (dicocokin lewat `so_detail`). Belum ada PR -> gudang baris SO, dan kalau itu
+	gudang dropship / kosong -> gudang default. Yang dikirim supplier langsung jalurnya lewat PO
+	(`build_delivery_note`). Baris yang udah ada di DN gak disentuh.
+	"""
+	from erpnext.selling.doctype.sales_order.sales_order import make_delivery_note as make_dn
+
+	target_doc = as_document(target_doc)
+	existing = list(target_doc.get("items") or []) if target_doc else []
+	delivery_note = make_dn(source_name, target_doc, kwargs)
+	if not delivery_note:
+		return delivery_note
+
+	added = [item for item in delivery_note.items if not any(item is old for old in existing)]
+	added = apply_received_warehouses(delivery_note, added)
+	set_own_warehouse(delivery_note, added)
+
+	return delivery_note
+
+
+@frappe.whitelist()
+def make_purchase_receipt_from_purchase_order(source_name, target_doc=None, args=None):
+	"""Pengganti `make_purchase_receipt` bawaan (PO yang semua barisnya Reguler, dan Get Items From >
+	Purchase Order di Purchase Receipt): barang masuk gudang sendiri, bukan gudang dropship."""
+	from erpnext.buying.doctype.purchase_order.purchase_order import (
+		make_purchase_receipt as make_receipt,
+	)
+
+	target_doc = as_document(target_doc)
+	existing = list(target_doc.get("items") or []) if target_doc else []
+	receipt = make_receipt(source_name, target_doc, args)
+	set_own_warehouse(
+		receipt, [item for item in receipt.items if not any(item is old for old in existing)]
+	)
+
+	return receipt
+
+
 def get_pending_qty(purchase_order_item, reserved=0):
 	"""Sisa qty baris PO yang belum jadi apa-apa - dipakai jadi isian awal di dua modal.
 
@@ -196,11 +388,12 @@ def get_pending_qty(purchase_order_item, reserved=0):
 
 @frappe.whitelist()
 def get_items_for_delivery_note(purchase_order):
-	"""Baris PO yang barangnya dikirim langsung ke lapangan - isi tabel di modal Delivery Note.
+	"""Baris PO yang bisa dikirim langsung ke lapangan - isi tabel di modal Delivery Note.
 
-	Yang masuk sini baris Dropship dan Mixed. Baris Mixed sengaja qty-nya gak ditebak sistem:
-	berapa yang dikirim ke customer dan berapa yang masuk gudang itu keputusan user, diisi di
-	modalnya.
+	Semua baris yang nyambung ke Sales Order ikut, apa pun tipenya: DN yang dibikin dari PO selalu
+	keluar dari gudang dropship. Berapa yang dikirim ke customer dan berapa yang masuk gudang itu
+	keputusan user, diisi di modalnya. Baris tanpa Sales Order (beli buat stok) gak ikut - gak ada
+	customer yang dituju.
 	"""
 	doc = frappe.get_doc("Purchase Order", purchase_order)
 	doc.check_permission("read")
@@ -209,7 +402,11 @@ def get_items_for_delivery_note(purchase_order):
 	rows = []
 
 	for item in doc.items:
-		if item.custom_transaction_type not in (DROPSHIP, MIXED):
+		if not item.sales_order_item:
+			continue
+
+		pending = get_pending_qty(item, reserved.get(item.sales_order_item))
+		if pending <= 0:
 			continue
 
 		rows.append(
@@ -220,9 +417,9 @@ def get_items_for_delivery_note(purchase_order):
 				"item_code": item.item_code,
 				"item_name": item.item_name,
 				"uom": item.uom,
-				"transaction_type": item.custom_transaction_type,
+				"transaction_type": item.custom_transaction_type or REGULER,
 				"order_qty": flt(item.qty),
-				"qty": get_pending_qty(item, reserved.get(item.sales_order_item)),
+				"qty": pending,
 			}
 		)
 
@@ -233,8 +430,8 @@ def get_items_for_delivery_note(purchase_order):
 def get_items_for_purchase_receipt(purchase_order):
 	"""Baris PO yang barangnya masuk gudang sendiri - isi tabel di modal Purchase Receipt.
 
-	Baris Dropship gak ikut: barangnya gak pernah mampir ke gudang, penerimaannya dibikin
-	otomatis waktu Delivery Note-nya disubmit.
+	Semua baris yang belum diterima ikut, apa pun tipenya: yang dikirim supplier langsung tinggal gak
+	dicentang (penerimaannya dibikin otomatis waktu Delivery Note dari PO disubmit).
 	"""
 	doc = frappe.get_doc("Purchase Order", purchase_order)
 	doc.check_permission("read")
@@ -243,9 +440,6 @@ def get_items_for_purchase_receipt(purchase_order):
 	rows = []
 
 	for item in doc.items:
-		if item.custom_transaction_type == DROPSHIP:
-			continue
-
 		pending = get_pending_qty(item, reserved.get(item.sales_order_item))
 		if pending <= 0:
 			continue
@@ -256,7 +450,7 @@ def get_items_for_purchase_receipt(purchase_order):
 				"item_code": item.item_code,
 				"item_name": item.item_name,
 				"uom": item.uom,
-				"warehouse": item.warehouse,
+				"warehouse": get_own_warehouse(item.item_code, doc.company, item.warehouse),
 				"transaction_type": item.custom_transaction_type,
 				"order_qty": flt(item.qty),
 				"qty": pending,
@@ -267,7 +461,9 @@ def get_items_for_purchase_receipt(purchase_order):
 
 
 def get_draft_delivery_qty(purchase_order):
-	"""Qty yang udah nyangkut di Delivery Note **draft**, per baris Sales Order.
+	"""Qty dropship yang udah nyangkut di Delivery Note **draft**, per baris Sales Order.
+
+	Baris DN dari gudang sendiri (Reguler) gak diitung - barangnya udah kecatat di `received_qty`.
 
 	Yang udah disubmit sengaja gak diitung di sini: penerimaan dropship-nya kebentuk otomatis
 	waktu DN disubmit, jadi qty-nya udah kecatat di `received_qty` baris PO. Kalau diitung dua
@@ -279,7 +475,11 @@ def get_draft_delivery_qty(purchase_order):
 
 	rows = frappe.get_all(
 		"Delivery Note Item",
-		filters={"so_detail": ["in", sales_order_items], "docstatus": 0},
+		filters={
+			"so_detail": ["in", sales_order_items],
+			"docstatus": 0,
+			"custom_transaction_type": DROPSHIP,
+		},
 		fields=["so_detail", "qty"],
 	)
 
@@ -294,20 +494,18 @@ def get_draft_delivery_qty(purchase_order):
 def make_delivery_note(source_name, selected_items=None, target_doc=None):
 	"""Bikin Delivery Note dari satu Purchase Order (tombol Create > Delivery Note di PO).
 
-	Tanpa pilihan dari modal, semua baris Dropship/Mixed PO-nya ikut dengan qty penuh. Isinya
+	Tanpa pilihan dari modal, semua baris PO yang belum terkirim ikut dengan sisa qty-nya. Isinya
 	dirakit `build_delivery_note`, sama kayak tarik banyak PO dari form Delivery Note.
 	"""
 	purchase_order = frappe.get_doc("Purchase Order", source_name)
 	purchase_order.check_permission("read")
 
 	qty_by_row = get_selected_qty(selected_items) or {
-		item.name: flt(item.qty)
-		for item in purchase_order.items
-		if item.custom_transaction_type in (DROPSHIP, MIXED)
+		row["purchase_order_item"]: row["qty"] for row in get_items_for_delivery_note(source_name)
 	}
 	if not qty_by_row:
 		frappe.throw(
-			_("No Dropship or Mixed item in this Purchase Order."), title=_("Nothing to Deliver")
+			_("No item left to deliver in this Purchase Order."), title=_("Nothing to Deliver")
 		)
 
 	return build_delivery_note(qty_by_row, target_doc)
@@ -317,7 +515,7 @@ def make_delivery_note(source_name, selected_items=None, target_doc=None):
 def search_dropship_purchase_orders(customer=None, txt=None):
 	"""Pilihan PO di dialog *Get Items From > Purchase Order (Dropship)* di Delivery Note.
 
-	PO submitted yang masih punya baris Dropship/Mixed belum terkirim penuh. Kalau customer DN-nya
+	PO submitted yang masih punya baris (tipe apa aja) belum diterima penuh. Kalau customer DN-nya
 	udah keisi, cuma PO buat Sales Order customer itu.
 	"""
 	po = frappe.qb.DocType("Purchase Order")
@@ -335,7 +533,6 @@ def search_dropship_purchase_orders(customer=None, txt=None):
 		.where(
 			(po.docstatus == 1)
 			& (po.status.notin(["Closed", "Completed", "On Hold"]))
-			& (item.custom_transaction_type.isin([DROPSHIP, MIXED]))
 			& (item.qty > item.received_qty)
 		)
 		.orderby(po.transaction_date, order=Order.desc)
@@ -358,7 +555,7 @@ def search_dropship_purchase_orders(customer=None, txt=None):
 
 @frappe.whitelist()
 def get_items_from_purchase_orders(purchase_orders):
-	"""Baris Dropship/Mixed yang masih bisa dikirim dari beberapa PO sekaligus - isi tabel dialog
+	"""Baris yang masih bisa dikirim dari beberapa PO sekaligus - isi tabel dialog
 	tarik PO di Delivery Note. Baris yang sisanya udah nol gak ditampilin."""
 	rows = []
 	for name in frappe.parse_json(purchase_orders) if isinstance(purchase_orders, str) else purchase_orders or []:
@@ -381,7 +578,10 @@ def make_delivery_note_from_purchase_orders(selected_items, target_doc=None):
 
 
 def build_delivery_note(qty_by_row, target_doc=None):
-	"""Rakit Delivery Note buat barang dropship dari baris PO yang dipilih: `{baris PO: qty}`.
+	"""Rakit Delivery Note dari baris PO yang dipilih: `{baris PO: qty}`.
+
+	Apa pun tipe baris PO-nya (Reguler / Mixed / Dropship), baris DN-nya jadi Dropship dan keluar
+	dari gudang dropship - barangnya dikirim supplier langsung, gak lewat gudang sendiri.
 
 	DN-nya tetap dibikin dari Sales Order (itu dokumen ke customer) - baris PO dikelompokin per SO,
 	terus tiap SO dipetain berurutan ke DN yang sama. Yang dipakai cuma baris SO yang dipilih,
@@ -396,19 +596,18 @@ def build_delivery_note(qty_by_row, target_doc=None):
 	rows = frappe.get_all(
 		"Purchase Order Item",
 		filters={"name": ["in", list(qty_by_row)], "docstatus": 1},
-		fields=["name", "parent", "item_code", "sales_order", "sales_order_item", "custom_transaction_type"],
+		fields=["name", "parent", "item_code", "sales_order", "sales_order_item"],
 	)
 	for purchase_order in {row.parent for row in rows}:
 		frappe.has_permission("Purchase Order", "read", purchase_order, throw=True)
 
-	rows = [row for row in rows if row.custom_transaction_type in (DROPSHIP, MIXED)]
 	if not rows:
-		frappe.throw(_("No Dropship or Mixed item selected."), title=_("Nothing to Deliver"))
+		frappe.throw(_("No item selected."), title=_("Nothing to Deliver"))
 
 	unlinked = sorted({row.item_code for row in rows if not row.sales_order_item})
 	if unlinked:
 		frappe.throw(
-			_("Dropship items {0} are not linked to any Sales Order.").format(", ".join(unlinked)),
+			_("Items {0} are not linked to any Sales Order.").format(", ".join(unlinked)),
 			title=_("Sales Order Not Found"),
 		)
 
@@ -471,8 +670,8 @@ def build_delivery_note(qty_by_row, target_doc=None):
 def make_purchase_receipt(source_name, selected_items=None, target_doc=None):
 	"""Bikin Purchase Receipt dari Purchase Order buat barang yang masuk gudang sendiri.
 
-	Dipakai buat baris Reguler dan porsi gudang dari baris Mixed. Baris Dropship gak pernah
-	lewat sini - penerimaannya kebentuk otomatis waktu Delivery Note-nya disubmit.
+	Tipe barisnya gak ngaruh: apa pun yang diterima lewat sini masuk gudang sendiri. Yang dikirim
+	supplier langsung penerimaannya kebentuk otomatis waktu Delivery Note dari PO disubmit.
 	"""
 	from erpnext.buying.doctype.purchase_order.purchase_order import (
 		make_purchase_receipt as make_receipt,
@@ -491,14 +690,9 @@ def make_purchase_receipt(source_name, selected_items=None, target_doc=None):
 		if qty_by_row and source not in qty_by_row:
 			continue
 
-		if not qty_by_row and item.custom_transaction_type == DROPSHIP:
-			continue
-
 		if qty_by_row:
 			item.qty = flt(qty_by_row[source], item.precision("qty"))
 
-		# porsi yang masuk gudang itu penerimaan biasa, bukan dropship
-		item.custom_transaction_type = REGULER
 		items.append(item)
 
 	if not items:
@@ -508,7 +702,8 @@ def make_purchase_receipt(source_name, selected_items=None, target_doc=None):
 		)
 
 	receipt.items = items
-	set_transaction_type(receipt)
+	# porsi yang masuk gudang itu penerimaan biasa, bukan dropship
+	set_own_warehouse(receipt, items)
 
 	return receipt
 
@@ -610,7 +805,8 @@ def make_dropship_purchase_receipt(doc, method=None):
 	nomor hasil generate Purchase Receipt ditarik balik ke Delivery Note. Lihat `serial_no.py`.
 	"""
 	# retur DN dropship dibalikin lewat retur PR/PI setelah submit - lihat dropship_return.py
-	if doc.get("is_return") or doc.custom_transaction_type != DROPSHIP or doc.custom_dropship_purchase_receipt:
+	# yang dilihat tipe per baris, bukan header: DN campur (Mixed) tetap dibikinin PR buat baris dropship-nya
+	if doc.get("is_return") or doc.custom_dropship_purchase_receipt:
 		return
 
 	quantity_by_sales_order_item = {

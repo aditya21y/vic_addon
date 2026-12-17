@@ -38,7 +38,26 @@ frappe.ui.form.on("Delivery Note", {
 	},
 });
 
-// Tarik barang dropship dari beberapa PO sekaligus (Dropship & Mixed). Dua langkah: pilih PO-nya,
+// DN Manual: surat jalan per pengiriman (cuma buat print), isinya sisa barang yang belum masuk DN
+// Manual lain - lihat vic/doctype/delivery_note_manual.
+frappe.ui.form.on("Delivery Note", {
+	refresh(frm) {
+		if (frm.doc.docstatus !== 1 || frm.doc.is_return) return;
+		if (!frappe.model.can_create("Delivery Note Manual")) return;
+
+		frm.add_custom_button(
+			__("Delivery Note Manual"),
+			() =>
+				frappe.model.open_mapped_doc({
+					method: "vic_addon.vic.doctype.delivery_note_manual.delivery_note_manual.make_delivery_note_manual",
+					frm: frm,
+				}),
+			__("Create")
+		);
+	},
+});
+
+// Tarik barang dari beberapa PO sekaligus (semua tipe, keluarnya dari gudang dropship). Dua langkah: pilih PO-nya,
 // terus pilih baris + qty yang dikirim. Barisnya ditambahin ke DN yang lagi dibuka - dirakit di
 // server (`build_delivery_note` di vic/dropship.py) lewat Sales Order masing-masing.
 frappe.ui.form.on("Delivery Note", {
@@ -55,7 +74,7 @@ frappe.ui.form.on("Delivery Note", {
 
 function select_dropship_purchase_orders(frm) {
 	const dialog = new frappe.ui.Dialog({
-		title: __("Select Purchase Orders (Dropship / Mixed)"),
+		title: __("Select Purchase Orders"),
 		fields: [
 			{
 				fieldtype: "MultiSelectList",
@@ -72,7 +91,7 @@ function select_dropship_purchase_orders(frm) {
 			{
 				fieldtype: "HTML",
 				options: `<p class="text-muted small">${__(
-					"Only submitted Purchase Orders with Dropship or Mixed items that are not fully delivered yet{0}.",
+					"Only submitted Purchase Orders with items that are not fully delivered yet{0}.",
 					[frm.doc.customer ? __(" for {0}", [frappe.utils.escape_html(frm.doc.customer)]) : ""]
 				)}</p>`,
 			},
@@ -89,7 +108,7 @@ function select_dropship_purchase_orders(frm) {
 						frappe.msgprint({
 							title: __("Nothing to Deliver"),
 							indicator: "orange",
-							message: __("Every Dropship / Mixed item in these Purchase Orders is already delivered."),
+							message: __("Every item in these Purchase Orders is already delivered."),
 						});
 						return;
 					}

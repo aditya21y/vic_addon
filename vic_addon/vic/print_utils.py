@@ -39,6 +39,11 @@ def get_print_name(doc):
 	sebelumnya - jadi rantainya ditelusurin sampai dokumen pertama (yang gak punya Amended From).
 	Gak dicentang, bukan hasil amend, atau doctype-nya gak punya centangan ini -> nomornya sendiri.
 	"""
+	if doc.doctype == "Delivery Note Manual":
+		from vic_addon.vic.doctype.delivery_note_manual.delivery_note_manual import get_print_number
+
+		return get_print_number(doc)
+
 	if not (doc.get(ORIGINAL_NUMBER_FIELD) and doc.get("amended_from")):
 		return doc.name
 

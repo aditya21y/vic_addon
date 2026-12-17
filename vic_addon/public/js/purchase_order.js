@@ -1,12 +1,10 @@
-// PO bisa campur: sebagian barang dikirim supplier langsung ke lapangan (Dropship), sebagian
-// masuk gudang sendiri (Reguler), dan baris Mixed dipecah dua-duanya. Karena itu dua dokumen
-// turunannya dibikin lewat modal - user yang nentuin baris mana dan berapa qty-nya.
+// PO bisa campur: sebagian barang dikirim supplier langsung ke lapangan, sebagian masuk gudang
+// sendiri. Karena itu dua dokumen turunannya dibikin lewat modal - user yang nentuin baris mana
+// dan berapa qty-nya. Semua DN dari PO keluar dari gudang dropship, apa pun tipe barisnya.
 //
 // Delivery Note  -> barang yang dikirim ke customer (Purchase Receipt-nya nyusul otomatis waktu
 //                   DN disubmit, masuk gudang transit dropship - lihat vic_addon/vic/dropship.py)
 // Purchase Receipt -> porsi yang masuk gudang sendiri
-
-const DROPSHIP_TYPES = ["Dropship", "Mixed"];
 
 // Order To & Delivered To (isian kotak di print format) keisi otomatis tiap alamatnya dipilih,
 // terus bebas diedit. Yang didengerin field Details-nya, bukan link alamatnya: ganti supplier
@@ -43,7 +41,7 @@ frappe.ui.form.on("Purchase Order", {
 		if (frm.doc.docstatus !== 1) return;
 
 		const items = frm.doc.items || [];
-		const has_delivery = items.some((item) => DROPSHIP_TYPES.includes(item.custom_transaction_type));
+		const has_delivery = items.some((item) => item.sales_order_item);
 		if (!has_delivery) return;
 
 		// tombol bawaan narik semua baris termasuk yang dropship - barang yang gak pernah mampir
@@ -57,7 +55,7 @@ frappe.ui.form.on("Purchase Order", {
 					title: __("Create Delivery Note"),
 					fetch: "vic_addon.vic.dropship.get_items_for_delivery_note",
 					make: "vic_addon.vic.dropship.make_delivery_note",
-					empty: __("Every Dropship item in this Purchase Order is already delivered."),
+					empty: __("Every item in this Purchase Order is already delivered or received."),
 					extra_columns: [
 						{
 							fieldtype: "Data",
@@ -72,30 +70,28 @@ frappe.ui.form.on("Purchase Order", {
 			__("Create")
 		);
 
-		if (items.some((item) => item.custom_transaction_type !== "Dropship")) {
-			frm.add_custom_button(
-				__("Purchase Receipt"),
-				() =>
-					open_items_dialog(frm, {
-						title: __("Create Purchase Receipt"),
-						fetch: "vic_addon.vic.dropship.get_items_for_purchase_receipt",
-						make: "vic_addon.vic.dropship.make_purchase_receipt",
-						empty: __("Every item in this Purchase Order is already received."),
-						extra_columns: [
-							{
-								fieldtype: "Link",
-								fieldname: "warehouse",
-								label: __("Warehouse"),
-								options: "Warehouse",
-								read_only: 1,
-								in_list_view: 1,
-								columns: 2,
-							},
-						],
-					}),
-				__("Create")
-			);
-		}
+		frm.add_custom_button(
+			__("Purchase Receipt"),
+			() =>
+				open_items_dialog(frm, {
+					title: __("Create Purchase Receipt"),
+					fetch: "vic_addon.vic.dropship.get_items_for_purchase_receipt",
+					make: "vic_addon.vic.dropship.make_purchase_receipt",
+					empty: __("Every item in this Purchase Order is already received."),
+					extra_columns: [
+						{
+							fieldtype: "Link",
+							fieldname: "warehouse",
+							label: __("Warehouse"),
+							options: "Warehouse",
+							read_only: 1,
+							in_list_view: 1,
+							columns: 2,
+						},
+					],
+				}),
+			__("Create")
+		);
 	},
 });
 

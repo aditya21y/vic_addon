@@ -17,6 +17,8 @@ PRINT_FORMATS = {
 	"Delivery Order": "delivery_order",
 	# Delivery Order versi gudang: barang stok aja, tanpa Pengerjaan / Pengiriman
 	"Delivery Order (Stock Only)": "delivery_order_stock",
+	# surat jalan per pengiriman dari Delivery Note Manual, template-nya bareng Delivery Order
+	"Delivery Order (Manual)": "delivery_order_manual",
 	"Quotation (VIC)": "quotation",
 	"Purchase Order (VIC)": "purchase_order",
 	"Purchase Request": "purchase_request",
