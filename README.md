@@ -2698,11 +2698,13 @@ tanda tangan), bedanya:
 
 **Delivery Note Manual** — surat jalan per pengiriman. Delivery Note asli dipakai buat BAST; kalau
 barangnya dikirim beberapa kali, tiap pengiriman dicetak dari DN Manual (**Create > Delivery Note Manual**
-di Delivery Note submitted). Cuma buat print: gak nyentuh stok / jurnal, gak perlu submit.
+di Delivery Note draft atau submitted). Cuma buat print: gak nyentuh stok / jurnal, gak perlu submit.
 
 - Nomornya nomor DN + urutan dibikinnya: `VDO-11260001-1`, `VDO-11260001-2`, dst.
 - Isinya **sisa** barang yang belum masuk DN Manual lain (per baris DN, termasuk Serial No). Qty bisa
   dikurangin; lebih dari sisa ditolak. DN Manual dihapus -> qty-nya bisa ditarik lagi.
+- Selama DN masih draft, baris yang udah masuk DN Manual gak bisa dihapus, diganti itemnya, atau
+  dikurangin di bawah qty DN Manual-nya. DN yang batal / retur gak bisa ditarik.
 - Print format **Delivery Order (Manual)** nge-include template Delivery Order, jadi bentuknya selalu sama.
 - File: `vic_addon/vic/doctype/delivery_note_manual/`, `vic_addon/vic/print_format/delivery_order_manual/`.
 

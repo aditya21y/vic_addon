@@ -42,7 +42,8 @@ frappe.ui.form.on("Delivery Note", {
 // Manual lain - lihat vic/doctype/delivery_note_manual.
 frappe.ui.form.on("Delivery Note", {
 	refresh(frm) {
-		if (frm.doc.docstatus !== 1 || frm.doc.is_return) return;
+		// DN draft juga boleh, asal udah kesimpan (nomornya dipakai buat nomor DN Manual)
+		if (frm.is_new() || frm.doc.docstatus === 2 || frm.doc.is_return) return;
 		if (!frappe.model.can_create("Delivery Note Manual")) return;
 
 		frm.add_custom_button(

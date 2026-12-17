@@ -342,6 +342,10 @@ doc_events["Purchase Receipt"]["validate"].append("vic_addon.vic.serial_no.set_s
 
 # garansi mulai jalan pas barang dikirim, tanggalnya diturunin ke tiap Serial No
 doc_events["Delivery Note"]["validate"].append("vic_addon.vic.serial_no.set_warranty_dates")
+# baris yang udah masuk DN Manual gak bisa dihapus / dikurangin selama DN-nya masih draft
+doc_events["Delivery Note"]["validate"].append(
+	"vic_addon.vic.doctype.delivery_note_manual.delivery_note_manual.validate_delivery_note"
+)
 doc_events["Delivery Note"]["on_submit"] = [
 	"vic_addon.vic.serial_no.update_serial_no_warranty",
 	# retur DN dropship -> retur PR (+ retur PI kalau udah ditagih), tanpa Payment Entry

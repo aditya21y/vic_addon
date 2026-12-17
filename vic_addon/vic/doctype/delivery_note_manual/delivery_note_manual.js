@@ -5,7 +5,7 @@ const MAKE_METHOD =
 
 frappe.ui.form.on("Delivery Note Manual", {
 	setup(frm) {
-		frm.set_query("delivery_note", () => ({ filters: { docstatus: 1, is_return: 0 } }));
+		frm.set_query("delivery_note", () => ({ filters: { docstatus: ["<", 2], is_return: 0 } }));
 	},
 	refresh(frm) {
 		// barisnya harus dari Delivery Note, jadi gak bisa nambah baris sendiri

@@ -5,6 +5,8 @@ dikirim beberapa kali. Tiap pengiriman dicetak dari dokumen ini. Cuma buat print
 jurnal, atau status yang kesentuh, makanya gak perlu submit.
 
 - Nomor: nomor Delivery Note + urutan dibikinnya - `VDO-11260001-1`, `VDO-11260001-2`, dst.
+- Delivery Note-nya boleh masih draft. Selama draft, baris yang udah masuk DN Manual gak bisa dihapus,
+  diganti itemnya, atau dikurangin di bawah qty DN Manual-nya (`validate_delivery_note`).
 - Qty yang udah masuk satu DN Manual gak bisa ditarik lagi ke DN Manual lain. DN Manual dihapus ->
   qty-nya bisa ditarik lagi.
 
@@ -81,8 +83,11 @@ class DeliveryNoteManual(Document):
 		if not numbers:
 			return
 
-		unknown = [number for number in numbers if number not in get_serial_nos(source)]
-		if unknown:
+		# DN draft bisa belum punya Serial No (dropship: baru kebentuk waktu submit) - yang diketik
+		# di sini diterima apa adanya
+		source_serial_nos = get_serial_nos(source)
+		unknown = [number for number in numbers if number not in source_serial_nos]
+		if source_serial_nos and unknown:
 			frappe.throw(
 				_("Row #{0}: Serial No {1} is not in Delivery Note {2}.").format(
 					item.idx, ", ".join(unknown), self.delivery_note
@@ -117,8 +122,8 @@ def lock_delivery_note(name):
 
 def get_delivery_note(name):
 	delivery_note = frappe.get_doc("Delivery Note", name)
-	if delivery_note.docstatus != 1:
-		frappe.throw(_("Delivery Note {0} must be submitted.").format(name))
+	if delivery_note.docstatus == 2:
+		frappe.throw(_("Delivery Note {0} is cancelled.").format(name))
 	if delivery_note.is_return:
 		frappe.throw(_("Delivery Note {0} is a return.").format(name))
 	return delivery_note
@@ -197,6 +202,39 @@ def make_delivery_note_manual(source_name, target_doc=None):
 		)
 
 	return doc
+
+
+def validate_delivery_note(doc, method=None):
+	"""Hook `validate` Delivery Note: isinya gak boleh kurang dari yang udah masuk DN Manual."""
+	if doc.is_new() or doc.get("is_return"):
+		return
+
+	manual = frappe.get_all(DOCTYPE, filters={"delivery_note": doc.name}, pluck="name")
+	if not manual:
+		return
+
+	lock_delivery_note(doc.name)
+	rows = {row.name: row for row in doc.items}
+	used = {}
+	for item in frappe.get_all(
+		"Delivery Note Manual Item",
+		filters={"parent": ["in", manual], "parenttype": DOCTYPE},
+		fields=["dn_detail", "item_code", "qty"],
+	):
+		used.setdefault((item.dn_detail, item.item_code), 0)
+		used[(item.dn_detail, item.item_code)] += flt(item.qty)
+
+	for (row_name, item_code), qty in used.items():
+		row = rows.get(row_name)
+		if row and row.item_code == item_code and flt(row.qty, 6) >= flt(qty, 6):
+			continue
+
+		frappe.throw(
+			_(
+				"Item {0}: {1} is already in Delivery Note Manual ({2}), so it cannot be removed, replaced, or reduced below that. Change the Delivery Note Manual first."
+			).format(frappe.bold(item_code), frappe.bold(format_qty(qty)), ", ".join(sorted(manual))),
+			title=_("Already in Delivery Note Manual"),
+		)
 
 
 def get_print_number(doc):
