@@ -2531,8 +2531,8 @@ Cuma buat print: item asli, stok, harga, total, & jurnal gak berubah.
 - Kebawa ke DN & SI waktu dibikin dari SO (DN dari PO juga), qty-nya ngikut DN / SI itu. SI dari DN yang
   tabelnya keisi ngikut DN-nya. Tabel di SO diubah belakangan -> DN / SI yang udah ada gak ikut berubah, klik
   **Get Item Replacement from Sales Order** di DN / SI-nya.
-- Print format yang pakai: Delivery Order, Delivery Order (Stock Only), Delivery Order (Manual), Delivery Order
-  (Invoice), Invoice (VIC), Proforma Invoice. Purchase Request (Sales Order) tetap item asli (dokumen internal).
+- Print format yang pakai: Purchase Request (Sales Order), Proforma Invoice, Delivery Order, Delivery Order
+  (Stock Only), Delivery Order (Manual), Delivery Order (Invoice), Invoice (VIC).
   Stock Only nyaringnya dari item asli. Serial No baris yang digabung dicetak semua.
 - Tiap baris nyimpen ID baris itemnya (`source_row`), bukan cuma nomornya, jadi tetap nyambung waktu baris
   item dihapus, dipindah, atau dipecah per gudang. Baris yang itemnya udah gak ada dibuang waktu disimpan.
