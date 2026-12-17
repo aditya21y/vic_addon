@@ -2516,6 +2516,30 @@ Price, Weight, Remarks buat supplier), baris judul Header 1/2 gak pakai `colspan
 Description, kolom sisanya tetap sel sendiri, jadi garis tegaknya nyambung terus. Tinggi 30px (ruang
 nulis) cuma buat baris item, baris judul ngikut teks.
 
+#### Item Replacement: item pengganti buat print (Sales Order, Delivery Note, Sales Invoice)
+
+Tabel **Item Replacement** di bawah tabel Items, buat nyetak kode/nama item yang beda dari item aslinya.
+Cuma buat print: item asli, stok, harga, total, & jurnal gak berubah.
+
+- Isi **Item Row No.** (nomor baris di tabel Items) -> Item Code, Item Name, Quantity, UOM, dan Header 1/2
+  keisi sendiri. Terus pilih **Item Replacement**; Replacement Name, Description, Replacement UOM, & Header-nya
+  bisa diedit. Nomor yang gak ada atau dobel ditolak. Bisa diisi / diubah setelah submit.
+- Baris dengan Item Replacement **dan** Replacement UOM yang sama dicetak **jadi satu baris** di posisi baris
+  pertamanya: qty & amount dijumlah, Header 1/2 & description ngikut baris pertama (walau Header baris lainnya
+  beda). Harga satuannya beda-beda -> dicetak rata-ratanya (amount / qty), jadi bisa ada pembulatan. UOM beda
+  gak dijumlah.
+- Kebawa ke DN & SI waktu dibikin dari SO (DN dari PO juga), qty-nya ngikut DN / SI itu. SI dari DN yang
+  tabelnya keisi ngikut DN-nya. Tabel di SO diubah belakangan -> DN / SI yang udah ada gak ikut berubah, klik
+  **Get Item Replacement from Sales Order** di DN / SI-nya.
+- Print format yang pakai: Delivery Order, Delivery Order (Stock Only), Delivery Order (Manual), Delivery Order
+  (Invoice), Invoice (VIC), Proforma Invoice. Purchase Request (Sales Order) tetap item asli (dokumen internal).
+  Stock Only nyaringnya dari item asli. Serial No baris yang digabung dicetak semua.
+- Tiap baris nyimpen ID baris itemnya (`source_row`), bukan cuma nomornya, jadi tetap nyambung waktu baris
+  item dihapus, dipindah, atau dipecah per gudang. Baris yang itemnya udah gak ada dibuang waktu disimpan.
+
+File: `vic_addon/vic/item_replacement.py`, `vic_addon/public/js/item_replacement.js`,
+`vic_addon/vic/doctype/item_replacement/`.
+
 #### Print Format: Kwitansi (Sales Invoice)
 
 Dua print format kwitansi buat tagihan progress/pelunasan, sama-sama dari Sales Invoice:

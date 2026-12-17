@@ -139,7 +139,7 @@
 		<tbody>
 			{%- set ns = namespace(no = 0) %}
 			{#- baris Barang Tambahan gak dicetak (total di bawah tetap total dokumen) -#}
-			{%- for group in group_items(get_printed_items(doc)) %}
+			{%- for group in group_items(get_print_items(doc, get_printed_items(doc))) %}
 				{#- Pengiriman paling atas, di bawahnya Pengerjaan, terus item - gak ada yang menjorok
 				    (lihat vic/item_header.py). Judulnya mulai di kolom Description. -#}
 				{%- if group.pengiriman %}

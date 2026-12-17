@@ -133,6 +133,9 @@ doctype_js["Sales Order"].append("public/js/sales_order.js")
 doctype_js["Purchase Order"].append("public/js/purchase_order.js")
 # Delivered To keisi dari Shipping Address, bisa diedit (sama kayak PO)
 doctype_js.setdefault("Delivery Note", []).append("public/js/delivery_note.js")
+# Item Replacement: nomor baris item -> keterangannya keisi, pilih item pengganti buat print
+for doctype in ("Sales Order", "Delivery Note", "Sales Invoice"):
+	doctype_js.setdefault(doctype, []).append("public/js/item_replacement.js")
 # deposit ke supplier: tombol Pay Deposit & Return Deposit di PO, akun deposit di Payment Entry
 doctype_js["Purchase Order"].append("public/js/vendor_deposit.js")
 doctype_js["Payment Entry"].append("public/js/vendor_deposit.js")
@@ -213,6 +216,8 @@ jinja = {
 		"vic_addon.vic.print_utils.get_sales_invoice_print",
 		# Barang Tambahan gak dicetak di print format Sales Invoice; DO yang dicetak dari invoice
 		"vic_addon.vic.print_utils.get_printed_items",
+		# item yang dicetak, udah diganti Item Replacement-nya (vic/item_replacement.py)
+		"vic_addon.vic.item_replacement.get_print_items",
 		"vic_addon.vic.print_utils.get_invoice_delivery_order",
 		# term pembayaran > 20 karakter pindah ke Note di akhir tabel item
 		"vic_addon.vic.print_utils.split_payment_terms",
@@ -452,6 +457,17 @@ for doctype in ITEM_HEADER_DOCTYPES:
 		events["validate"] = [events["validate"]]
 
 	events.setdefault("validate", []).append("vic_addon.vic.item_header.set_item_headers")
+
+# Item Replacement (item pengganti buat print): dipasang sesudah set_item_headers, Header 1 & 2-nya
+# diambil dari baris item. Di DN & SI tabelnya diisi dari Sales Order waktu dokumennya dibikin
+for doctype in ("Sales Order", "Delivery Note", "Sales Invoice"):
+	events = doc_events[doctype]
+	for event in ("validate", "before_update_after_submit"):
+		if isinstance(events.get(event), str):
+			events[event] = [events[event]]
+		events.setdefault(event, []).append("vic_addon.vic.item_replacement.validate_item_replacements")
+for doctype in ("Delivery Note", "Sales Invoice"):
+	doc_events[doctype]["after_mapping"] = "vic_addon.vic.item_replacement.set_replacements_after_mapping"
 
 # Loan Memo: statusnya jalan sendiri ngikutin Stock Entry & Sales Order turunannya
 for doctype, handler in (

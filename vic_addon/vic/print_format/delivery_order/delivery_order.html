@@ -113,7 +113,7 @@
 		</thead>
 		<tbody>
 			{%- set ns = namespace(no = 0) %}
-			{%- for group in group_items(doc.items) %}
+			{%- for group in group_items(get_print_items(doc)) %}
 				{#- Pengiriman paling atas, di bawahnya Pengerjaan, terus item - gak ada yang menjorok
 				    (lihat vic/item_header.py). Judulnya mulai di kolom Description. -#}
 				{%- if group.pengiriman %}

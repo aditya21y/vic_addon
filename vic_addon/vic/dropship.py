@@ -18,6 +18,7 @@ from frappe import _
 from frappe.query_builder import Order
 from frappe.utils import flt, getdate
 
+from vic_addon.vic.item_replacement import carry_item_replacements
 from vic_addon.vic.serial_no import (
 	get_serial_nos_by_sales_order_item,
 	set_serial_nos_on_delivery_note,
@@ -353,6 +354,8 @@ def make_delivery_note_from_sales_order(source_name, target_doc=None, kwargs=Non
 	added = [item for item in delivery_note.items if not any(item is old for old in existing)]
 	added = apply_received_warehouses(delivery_note, added)
 	set_own_warehouse(delivery_note, added)
+	# barisnya bisa kepecah per gudang, jadi Item Replacement disamain lagi
+	carry_item_replacements(delivery_note)
 
 	return delivery_note
 
@@ -662,6 +665,8 @@ def build_delivery_note(qty_by_row, target_doc=None):
 			item.qty = flt(qty_by_sales_order_item[item.so_detail], item.precision("qty"))
 
 	set_transaction_type(delivery_note)
+	# baris SO yang gak dipilih udah dibuang, jadi Item Replacement disamain lagi
+	carry_item_replacements(delivery_note)
 
 	return delivery_note
 
