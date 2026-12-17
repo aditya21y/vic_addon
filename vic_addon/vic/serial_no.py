@@ -231,6 +231,9 @@ def update_serial_no_warranty(doc, method=None):
 
 def get_row_serial_nos(item):
 	"""Versi buat print format (didaftarin sebagai jinja method di hooks)."""
+	# baris Item Replacement: gabungan Serial No semua baris aslinya (vic/item_replacement.py)
+	if item.get("replaced_items"):
+		return [number for row in item.replaced_items for number in get_serial_nos(row)]
 	return get_serial_nos(item)
 
 

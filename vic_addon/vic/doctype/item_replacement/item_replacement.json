@@ -1,0 +1,171 @@
+{
+ "actions": [],
+ "allow_rename": 0,
+ "creation": "2026-12-17 16:00:00.000000",
+ "doctype": "DocType",
+ "editable_grid": 1,
+ "engine": "InnoDB",
+ "field_order": [
+  "row_no",
+  "item_code",
+  "item_name",
+  "column_break_qty",
+  "qty",
+  "uom",
+  "replacement_section",
+  "item_replacement",
+  "replacement_name",
+  "replacement_uom",
+  "column_break_replacement",
+  "description",
+  "header_section",
+  "custom_header",
+  "column_break_header",
+  "custom_pengerjaan",
+  "source_row"
+ ],
+ "fields": [
+  {
+   "fieldname": "row_no",
+   "fieldtype": "Int",
+   "label": "Item Row No.",
+   "allow_on_submit": 1,
+   "reqd": 1,
+   "in_list_view": 1,
+   "columns": 1,
+   "non_negative": 1,
+   "description": "Row number in the Items table"
+  },
+  {
+   "fieldname": "item_code",
+   "fieldtype": "Link",
+   "label": "Item Code",
+   "allow_on_submit": 1,
+   "options": "Item",
+   "read_only": 1,
+   "in_list_view": 1,
+   "columns": 1
+  },
+  {
+   "fieldname": "item_name",
+   "fieldtype": "Data",
+   "label": "Item Name",
+   "allow_on_submit": 1,
+   "read_only": 1,
+   "in_list_view": 1,
+   "columns": 2
+  },
+  {
+   "fieldname": "column_break_qty",
+   "fieldtype": "Column Break"
+  },
+  {
+   "fieldname": "qty",
+   "fieldtype": "Float",
+   "label": "Quantity",
+   "allow_on_submit": 1,
+   "read_only": 1,
+   "in_list_view": 1,
+   "columns": 1
+  },
+  {
+   "fieldname": "uom",
+   "fieldtype": "Link",
+   "label": "UOM",
+   "allow_on_submit": 1,
+   "options": "UOM",
+   "read_only": 1,
+   "in_list_view": 1,
+   "columns": 1
+  },
+  {
+   "fieldname": "replacement_section",
+   "fieldtype": "Section Break",
+   "label": "Replacement"
+  },
+  {
+   "fieldname": "item_replacement",
+   "fieldtype": "Link",
+   "label": "Item Replacement",
+   "allow_on_submit": 1,
+   "options": "Item",
+   "reqd": 1,
+   "in_list_view": 1,
+   "columns": 2
+  },
+  {
+   "fieldname": "replacement_name",
+   "fieldtype": "Data",
+   "label": "Replacement Name",
+   "allow_on_submit": 1
+  },
+  {
+   "fieldname": "replacement_uom",
+   "fieldtype": "Link",
+   "label": "Replacement UOM",
+   "allow_on_submit": 1,
+   "options": "UOM",
+   "description": "Rows are summed only when the Item Replacement and this UOM are the same"
+  },
+  {
+   "fieldname": "column_break_replacement",
+   "fieldtype": "Column Break"
+  },
+  {
+   "fieldname": "description",
+   "fieldtype": "Text Editor",
+   "label": "Description",
+   "allow_on_submit": 1,
+   "description": "Printed in the Description column"
+  },
+  {
+   "fieldname": "header_section",
+   "fieldtype": "Section Break"
+  },
+  {
+   "fieldname": "custom_header",
+   "fieldtype": "Text Editor",
+   "label": "Header 1",
+   "allow_on_submit": 1,
+   "in_list_view": 1,
+   "columns": 1
+  },
+  {
+   "fieldname": "column_break_header",
+   "fieldtype": "Column Break"
+  },
+  {
+   "fieldname": "custom_pengerjaan",
+   "fieldtype": "Text Editor",
+   "label": "Header 2",
+   "allow_on_submit": 1,
+   "in_list_view": 1,
+   "columns": 1
+  },
+  {
+   "fieldname": "source_row",
+   "fieldtype": "Data",
+   "label": "Source Row",
+   "allow_on_submit": 1,
+   "hidden": 1,
+   "read_only": 1,
+   "print_hide": 1,
+   "search_index": 1
+  }
+ ],
+ "grid_page_length": 50,
+ "index_web_pages_for_search": 1,
+ "istable": 1,
+ "links": [],
+ "modified": "2026-12-17 16:00:00.000000",
+ "modified_by": "Administrator",
+ "module": "VIC",
+ "name": "Item Replacement",
+ "owner": "Administrator",
+ "permissions": [],
+ "row_format": "Dynamic",
+ "rows_threshold_for_grid_search": 20,
+ "sort_field": "creation",
+ "sort_order": "DESC",
+ "states": []
+}

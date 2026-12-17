@@ -39,6 +39,11 @@ def get_print_name(doc):
 	sebelumnya - jadi rantainya ditelusurin sampai dokumen pertama (yang gak punya Amended From).
 	Gak dicentang, bukan hasil amend, atau doctype-nya gak punya centangan ini -> nomornya sendiri.
 	"""
+	if doc.doctype == "Delivery Note Manual":
+		from vic_addon.vic.doctype.delivery_note_manual.delivery_note_manual import get_print_number
+
+		return get_print_number(doc)
+
 	if not (doc.get(ORIGINAL_NUMBER_FIELD) and doc.get("amended_from")):
 		return doc.name
 
@@ -627,6 +632,7 @@ def get_invoice_delivery_order(doc):
 	"""
 	import frappe
 
+	from vic_addon.vic.item_replacement import get_print_items
 	from vic_addon.vic.serial_no import get_serial_nos
 
 	items = get_printed_items(doc)
@@ -647,8 +653,13 @@ def get_invoice_delivery_order(doc):
 		serials[item.name] = numbers
 
 	# key-nya `rows`, bukan `items`: di Jinja `dlv.items` kebaca method dict.items, bukan isinya
+	rows = get_print_items(doc, items)
+	for row in rows:
+		if row.get("replaced_items"):
+			serials[row.name] = [number for item in row.replaced_items for number in serials[item.name]]
+
 	return frappe._dict(
-		rows=items,
+		rows=rows,
 		do_no=", ".join(get_print_names("Delivery Note", delivery_notes)) or get_invoice_print_name(doc),
 		date=delivery_note.get("custom_print_format_date") or delivery_note.get("posting_date") or doc.posting_date,
 		vehicle_no=delivery_note.get("vehicle_no") or "",
