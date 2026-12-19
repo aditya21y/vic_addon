@@ -134,7 +134,7 @@ doctype_js["Purchase Order"].append("public/js/purchase_order.js")
 # Delivered To keisi dari Shipping Address, bisa diedit (sama kayak PO)
 doctype_js.setdefault("Delivery Note", []).append("public/js/delivery_note.js")
 # Item Replacement: nomor baris item -> keterangannya keisi, pilih item pengganti buat print
-for doctype in ("Sales Order", "Delivery Note", "Sales Invoice"):
+for doctype in ("Sales Order", "Delivery Note", "Sales Invoice", "Delivery Note Manual"):
 	doctype_js.setdefault(doctype, []).append("public/js/item_replacement.js")
 # deposit ke supplier: tombol Pay Deposit & Return Deposit di PO, akun deposit di Payment Entry
 doctype_js["Purchase Order"].append("public/js/vendor_deposit.js")

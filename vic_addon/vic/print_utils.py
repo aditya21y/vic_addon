@@ -624,7 +624,8 @@ def get_retention_deduction(doc):
 
 
 def get_invoice_delivery_order(doc):
-	"""Isian print format Delivery Order (Invoice): surat jalan yang dicetak dari Sales Invoice.
+	"""Isian print format Delivery Order (Invoice): surat jalan yang dicetak dari Sales Invoice - dan
+	Delivery Order (Asli) di Delivery Note (template-nya sama, lihat cabang Delivery Note di bawah).
 
 	DO No. = Delivery Note di baris item invoice (kosong -> nomor invoice, mis. invoice yang
 	langsung update stock). Tanggal, Vehicle No., & Delivered To dari Delivery Note pertama. Serial No diambil
@@ -636,6 +637,24 @@ def get_invoice_delivery_order(doc):
 	from vic_addon.vic.serial_no import get_serial_nos
 
 	items = get_printed_items(doc)
+
+	# dicetak dari Delivery Note-nya langsung (print format Delivery Order (Asli)): DO No. & isian
+	# pengirimannya dari DN itu sendiri
+	if doc.doctype == "Delivery Note":
+		rows = get_print_items(doc, items)
+		serials = {item.name: get_serial_nos(item) for item in items}
+		for row in rows:
+			if row.get("replaced_items"):
+				serials[row.name] = [number for item in row.replaced_items for number in serials[item.name]]
+		return frappe._dict(
+			rows=rows,
+			do_no=get_print_name(doc),
+			date=doc.get("custom_print_format_date") or doc.posting_date,
+			vehicle_no=doc.get("vehicle_no") or "",
+			delivered_to=doc.get("custom_delivered_to") or "",
+			serials=serials,
+		)
+
 	delivery_notes = sorted({item.delivery_note for item in doc.get("items") or [] if item.get("delivery_note")})
 
 	delivery_note = frappe._dict()

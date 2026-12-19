@@ -9,6 +9,10 @@ jurnal, atau status yang kesentuh, makanya gak perlu submit.
   diganti itemnya, atau dikurangin di bawah qty DN Manual-nya (`validate_delivery_note`).
 - Qty yang udah masuk satu DN Manual gak bisa ditarik lagi ke DN Manual lain. DN Manual dihapus ->
   qty-nya bisa ditarik lagi.
+- Create > Delivery Note Manual di DN buka dialog: pilih baris + qty yang dikirim (default sisanya).
+- Item Replacement baris yang dipilih ikut kesalin dari Delivery Note ke tabel Item Replacement di sini,
+  qty-nya ngikut qty DN Manual. Print-nya baca tabel ini (DN Manual lama yang belum punya tabelnya
+  tetap baca dari Delivery Note).
 
 Nama field-nya sengaja sama kayak Delivery Note (termasuk yang `custom_`), biar isinya kesalin
 sendiri lewat mapper dan template print Delivery Order dipakai bareng.
@@ -20,6 +24,13 @@ from frappe.model.document import Document
 from frappe.model.mapper import get_mapped_doc
 from frappe.utils import cint, flt, nowdate
 
+from vic_addon.vic.item_replacement import (
+	COPIED_FIELDS,
+	TABLE as REPLACEMENT_TABLE,
+	get_replacements_by_item,
+	set_details as set_replacement_details,
+	validate_item_replacements,
+)
 from vic_addon.vic.serial_no import get_serial_nos, split_serial_nos
 
 DOCTYPE = "Delivery Note Manual"
@@ -37,6 +48,8 @@ class DeliveryNoteManual(Document):
 		delivery_note = get_delivery_note(self.delivery_note)
 		self.set_details(delivery_note)
 		self.validate_items(delivery_note)
+		# nomor baris / qty Item Replacement disamain lagi sama baris itemnya
+		validate_item_replacements(self)
 
 	def set_details(self, delivery_note):
 		for field in ("company", "customer", "customer_name", "project"):
@@ -161,16 +174,76 @@ def get_used(delivery_note, exclude=None):
 
 
 @frappe.whitelist()
+def get_items_for_delivery_note_manual(delivery_note):
+	"""Isi dialog Create > Delivery Note Manual: baris DN yang masih ada sisa qty-nya."""
+	doc = get_delivery_note(delivery_note)
+	doc.check_permission("read")
+	used_qty, _serial_nos = get_used(delivery_note)
+	replacements = get_replacements_by_item(doc)
+
+	rows = []
+	for item in doc.items:
+		left = flt(flt(item.qty) - used_qty.get(item.name, 0), item.precision("qty"))
+		if left <= 0:
+			continue
+		replacement = replacements.get(item.name)
+		rows.append(
+			{
+				"dn_detail": item.name,
+				"idx": item.idx,
+				"item_code": item.item_code,
+				"item_name": item.item_name,
+				"dn_qty": flt(item.qty),
+				"left_qty": left,
+				"qty": left,
+				"uom": item.uom,
+				"item_replacement": replacement.item_replacement if replacement else None,
+				"replacement_name": replacement.replacement_name if replacement else None,
+			}
+		)
+	return rows
+
+
+def get_selection():
+	"""`{baris DN: qty}` dari dialog (lewat `open_mapped_doc` args), None = semua sisa."""
+	args = frappe.flags.get("args") or {}
+	items = args.get("items")
+	if items is None:
+		return None
+	if isinstance(items, str):
+		items = frappe.parse_json(items)
+	return {row.get("dn_detail"): flt(row.get("qty")) for row in items or [] if row.get("dn_detail") and flt(row.get("qty")) > 0}
+
+
+@frappe.whitelist()
 def make_delivery_note_manual(source_name, target_doc=None):
-	"""Create > Delivery Note Manual di Delivery Note: isinya sisa barang yang belum masuk DN Manual."""
+	"""Create > Delivery Note Manual di Delivery Note: baris + qty yang dipilih di dialog (tanpa dialog:
+	semua sisa barang yang belum masuk DN Manual). Item Replacement baris-baris itu ikut kesalin."""
 	get_delivery_note(source_name)
 	used_qty, used_serial_nos = get_used(source_name)
+	selection = get_selection()
+	if selection is not None and not selection:
+		frappe.throw(_("Select at least one item with a quantity."), title=_("Nothing to Deliver"))
 
 	def get_left(source):
 		return flt(flt(source.qty) - used_qty.get(source.name, 0), source.precision("qty"))
 
+	def is_selected(source):
+		return get_left(source) > 0 and (selection is None or source.name in selection)
+
 	def update_item(source, target, source_parent):
-		target.qty = get_left(source)
+		left = get_left(source)
+		target.qty = left
+		if selection is not None:
+			chosen = flt(selection[source.name], source.precision("qty"))
+			if chosen > left:
+				frappe.throw(
+					_("Row #{0}: quantity of item {1} is {2}, but only {3} is left.").format(
+						source.idx, frappe.bold(source.item_code), format_qty(chosen), format_qty(left)
+					),
+					title=_("Quantity Already Delivered"),
+				)
+			target.qty = chosen
 		numbers = [number for number in get_serial_nos(source) if number and number not in used_serial_nos]
 		count = cint(target.qty * (flt(source.conversion_factor) or 1))
 		target.serial_no = "\n".join(numbers[:count]) if len(numbers) >= count else None
@@ -188,7 +261,7 @@ def make_delivery_note_manual(source_name, target_doc=None):
 			"Delivery Note Item": {
 				"doctype": "Delivery Note Manual Item",
 				"field_map": {"name": "dn_detail"},
-				"condition": lambda source: get_left(source) > 0,
+				"condition": is_selected,
 				"postprocess": update_item,
 			},
 		},
@@ -201,7 +274,20 @@ def make_delivery_note_manual(source_name, target_doc=None):
 			title=_("Nothing to Deliver"),
 		)
 
+	copy_item_replacements(doc, frappe.get_doc("Delivery Note", source_name))
 	return doc
+
+
+def copy_item_replacements(doc, delivery_note):
+	"""Item Replacement Delivery Note -> DN Manual, cuma baris yang ikut; qty-nya ngikut DN Manual."""
+	replacements = get_replacements_by_item(delivery_note)
+	doc.set(REPLACEMENT_TABLE, [])
+	for item in doc.items:
+		source = replacements.get(item.dn_detail)
+		if not source:
+			continue
+		row = doc.append(REPLACEMENT_TABLE, {field: source.get(field) for field in COPIED_FIELDS})
+		set_replacement_details(row, item)
 
 
 def validate_delivery_note(doc, method=None):

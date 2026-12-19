@@ -1,17 +1,19 @@
-// Item Replacement (Sales Order, Delivery Note, Sales Invoice): isi nomor baris item -> keterangannya
+// Item Replacement (Sales Order, Delivery Note, Sales Invoice, Delivery Note Manual): isi nomor baris item -> keterangannya
 // keisi sendiri, terus pilih item penggantinya. Cuma buat print (lihat vic/item_replacement.py).
 //
 // Nomor baris bisa geser waktu item dihapus / dipindah, jadi yang dipegang ID barisnya (`source_row`).
 // Dicek lagi di server tiap disimpan.
 //
-// File ini dipasang di tiga doctype - dijaga biar handler child table-nya cuma kepasang sekali.
+// File ini dipasang di empat doctype - dijaga biar handler child table-nya cuma kepasang sekali.
 if (!window.vic_item_replacement_loaded) {
 	window.vic_item_replacement_loaded = true;
 
 	const TABLE = "custom_item_replacements";
 	const DETAILS = ["item_code", "item_name", "qty", "uom"];
 
-	const get_source_row = (item) => item.so_detail || item.name;
+	// DN Manual: barisnya nunjuk ke baris Delivery Note (`dn_detail`)
+	const get_source_row = (item) =>
+		item.doctype === "Delivery Note Manual Item" ? item.dn_detail || item.name : item.so_detail || item.name;
 
 	// samain nomor baris, qty, dll di tabel sama baris itemnya
 	const refresh_rows = (frm) => {
@@ -22,7 +24,7 @@ if (!window.vic_item_replacement_loaded) {
 		rows.forEach((row) => {
 			if (!row.source_row) return;
 			const candidates = (frm.doc.items || []).filter(
-				(item) => !taken.has(item.name) && [item.so_detail, item.name].includes(row.source_row)
+				(item) => !taken.has(item.name) && [item.so_detail, item.dn_detail, item.name].includes(row.source_row)
 			);
 			const item = candidates.find((item) => item.idx === row.row_no) || candidates[0];
 			if (!item) return;
@@ -81,7 +83,7 @@ if (!window.vic_item_replacement_loaded) {
 		},
 	});
 
-	["Sales Order", "Delivery Note", "Sales Invoice"].forEach((doctype) => {
+	["Sales Order", "Delivery Note", "Sales Invoice", "Delivery Note Manual"].forEach((doctype) => {
 		frappe.ui.form.on(`${doctype} Item`, {
 			items_remove: refresh_rows,
 			items_move: refresh_rows,

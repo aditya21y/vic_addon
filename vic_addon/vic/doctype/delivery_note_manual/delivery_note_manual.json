@@ -20,6 +20,8 @@
   "sequence",
   "items_section",
   "items",
+  "item_replacement_section",
+  "custom_item_replacements",
   "address_section",
   "customer_address",
   "address_display",
@@ -118,6 +120,20 @@
    "reqd": 1
   },
   {
+   "collapsible": 1,
+   "collapsible_depends_on": "eval:(doc.custom_item_replacements || []).length",
+   "fieldname": "item_replacement_section",
+   "fieldtype": "Section Break",
+   "label": "Item Replacement"
+  },
+  {
+   "description": "Ikut kesalin dari Item Replacement Delivery Note buat baris yang dikirim di sini; qty-nya ngikut qty DN Manual. Yang dicetak item penggantinya.",
+   "fieldname": "custom_item_replacements",
+   "fieldtype": "Table",
+   "label": "Item Replacement",
+   "options": "Item Replacement"
+  },
+  {
    "fieldname": "address_section",
    "fieldtype": "Section Break",
    "label": "Address"
@@ -162,7 +178,7 @@
  "grid_page_length": 50,
  "index_web_pages_for_search": 1,
  "links": [],
- "modified": "2026-12-17 14:00:00.000000",
+ "modified": "2026-12-19 10:00:00.000000",
  "modified_by": "Administrator",
  "module": "VIC",
  "name": "Delivery Note Manual",

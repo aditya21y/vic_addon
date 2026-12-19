@@ -2223,6 +2223,7 @@ dikasih class `left`, `<td>`-nya class `text`, aturannya di letterhead.
 | Advance Payment (Purchase) | Payment Request | "ADVANCE PAYMENT" (DP ke supplier, sama persis Receipt Note, lihat di bawah) |
 | Invoice (VIC) | Sales Invoice | INVOICE (formulirnya sama kayak Proforma Invoice) |
 | Delivery Order (Invoice) | Sales Invoice | DELIVERY ORDER ("DO asli" dari invoice, tanpa Barang Tambahan & baris retensi invoice progress) |
+| Delivery Order (Asli) | Delivery Note | DELIVERY ORDER ("DO asli" langsung dari DN: sama persis Delivery Order (Invoice), tanpa Barang Tambahan) |
 | Receipt Note | Purchase Invoice | "RECEIPT NOTE" (tanda terima tukar faktur, lihat di bawah) |
 | Purchase Request | Material Request | PURCHASE REQUEST |
 | Inquiry | Request for Quotation | INQUIRY (+ versi Excel, lihat di bawah) |
@@ -2532,7 +2533,7 @@ Cuma buat print: item asli, stok, harga, total, & jurnal gak berubah.
   tabelnya keisi ngikut DN-nya. Tabel di SO diubah belakangan -> DN / SI yang udah ada gak ikut berubah, klik
   **Get Item Replacement from Sales Order** di DN / SI-nya.
 - Print format yang pakai: Purchase Request (Sales Order), Proforma Invoice, Delivery Order, Delivery Order
-  (Stock Only), Delivery Order (Manual), Delivery Order (Invoice), Invoice (VIC).
+  (Stock Only), Delivery Order (Manual), Delivery Order (Asli), Delivery Order (Invoice), Invoice (VIC).
   Stock Only nyaringnya dari item asli. Serial No baris yang digabung dicetak semua.
 - Tiap baris nyimpen ID baris itemnya (`source_row`), bukan cuma nomornya, jadi tetap nyambung waktu baris
   item dihapus, dipindah, atau dipecah per gudang. Baris yang itemnya udah gak ada dibuang waktu disimpan.
@@ -2660,6 +2661,7 @@ di dua print format Sales Invoice:
 | --- | --- |
 | **Invoice (VIC)** | Invoice biasa, baris barang tambahan dilewat |
 | **Delivery Order (Invoice)** | "DO asli" — bentuknya sama kayak Delivery Order di Delivery Note, tapi dicetak dari invoice: DO No. = Delivery Note di baris item (kosong → nomor invoice), tanggal & Vehicle No. dari DN pertama, Serial No dari baris invoice (kosong → dari baris DN-nya) |
+| **Delivery Order (Asli)** (di Delivery Note) | "DO asli" yang sama, dicetak langsung dari Delivery Note: template-nya nge-include Delivery Order (Invoice), DO No. / tanggal (Print Format Date) / Vehicle No. / Delivered To / Serial No dari DN itu sendiri, Barang Tambahan gak dicetak. Bedanya sama **Delivery Order** biasa cuma itu - Delivery Order biasa tetap nyetak Barang Tambahan |
 
 Cuma barisnya yang disembunyiin — qty, stok, nilai, dan **total di invoice tetap total dokumen**
 (barang tambahan yang ada harganya tetap ikut kejumlah). Nomor urut item ngelompatin baris yang
@@ -2725,8 +2727,16 @@ barangnya dikirim beberapa kali, tiap pengiriman dicetak dari DN Manual (**Creat
 di Delivery Note draft atau submitted). Cuma buat print: gak nyentuh stok / jurnal, gak perlu submit.
 
 - Nomornya nomor DN + urutan dibikinnya: `VDO-11260001-1`, `VDO-11260001-2`, dst.
-- Isinya **sisa** barang yang belum masuk DN Manual lain (per baris DN, termasuk Serial No). Qty bisa
-  dikurangin; lebih dari sisa ditolak. DN Manual dihapus -> qty-nya bisa ditarik lagi.
+- Tombolnya buka dialog: semua baris DN yang masih ada sisanya (No., Item, Item Replacement, DN Qty, Left,
+  **Qty**, UOM), dicentang semua dengan Qty = sisanya. Uncheck baris yang gak ikut / kurangin Qty-nya ->
+  **Create**. Qty 0 atau lebih dari sisa ditolak. Bikin DN Manual dari list (pilih Delivery Note-nya)
+  tetap narik semua sisa.
+- Isinya **sisa** barang yang belum masuk DN Manual lain (per baris DN, termasuk Serial No). Qty masih bisa
+  dikurangin di form; lebih dari sisa ditolak. DN Manual dihapus -> qty-nya bisa ditarik lagi.
+- **Item Replacement** baris DN yang ikut dikirim kesalin ke tabel Item Replacement di DN Manual, qty-nya
+  ngikut qty DN Manual (qty diubah -> ikut waktu disimpan; baris dihapus -> replacement-nya ikut kebuang).
+  Print-nya baca tabel ini: kirim 4 dari 10 -> kecetak item penggantinya 4. DN Manual lama yang belum
+  punya tabel ini tetap baca Item Replacement dari Delivery Note-nya.
 - Selama DN masih draft, baris yang udah masuk DN Manual gak bisa dihapus, diganti itemnya, atau
   dikurangin di bawah qty DN Manual-nya. DN yang batal / retur gak bisa ditarik.
 - Print format **Delivery Order (Manual)** nge-include template Delivery Order, jadi bentuknya selalu sama.

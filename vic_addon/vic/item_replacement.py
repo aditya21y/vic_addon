@@ -40,6 +40,9 @@ COPIED_FIELDS = (
 
 
 def get_source_row(item):
+	# DN Manual: barisnya nunjuk ke baris Delivery Note (`dn_detail`)
+	if item.get("doctype") == "Delivery Note Manual Item":
+		return item.get("dn_detail") or item.get("name")
 	return item.get("so_detail") or item.get("name")
 
 
@@ -253,7 +256,8 @@ def get_print_items(doc, items=None, stock_only=False):
 	if stock_only:
 		items = [item for item in items if frappe.get_cached_value("Item", item.item_code, "is_stock_item")]
 
-	if doc.doctype == "Delivery Note Manual":
+	if doc.doctype == "Delivery Note Manual" and not doc.get(TABLE):
+		# DN Manual lama (sebelum punya tabel Item Replacement sendiri): baca dari Delivery Note-nya
 		source = frappe.get_doc("Delivery Note", doc.delivery_note) if doc.delivery_note else None
 		replacements = get_replacements_by_item(source) if source else {}
 		link = "dn_detail"

@@ -38,6 +38,8 @@ PRINT_FORMATS = {
 	"Advance Payment (Purchase)": "advance_payment_purchase",
 	# surat jalan yang dicetak dari Sales Invoice, Barang Tambahan gak ikut
 	"Delivery Order (Invoice)": "delivery_order_invoice",
+	# DO asli dari Delivery Note langsung, template-nya bareng Delivery Order (Invoice)
+	"Delivery Order (Asli)": "delivery_order_asli",
 }
 
 
