@@ -39,6 +39,11 @@ def get_print_name(doc):
 	sebelumnya - jadi rantainya ditelusurin sampai dokumen pertama (yang gak punya Amended From).
 	Gak dicentang, bukan hasil amend, atau doctype-nya gak punya centangan ini -> nomornya sendiri.
 	"""
+	if doc.doctype == "Delivery Note Manual":
+		from vic_addon.vic.doctype.delivery_note_manual.delivery_note_manual import get_print_number
+
+		return get_print_number(doc)
+
 	if not (doc.get(ORIGINAL_NUMBER_FIELD) and doc.get("amended_from")):
 		return doc.name
 
@@ -619,7 +624,8 @@ def get_retention_deduction(doc):
 
 
 def get_invoice_delivery_order(doc):
-	"""Isian print format Delivery Order (Invoice): surat jalan yang dicetak dari Sales Invoice.
+	"""Isian print format Delivery Order (Invoice): surat jalan yang dicetak dari Sales Invoice - dan
+	Delivery Order (Asli) di Delivery Note (template-nya sama, lihat cabang Delivery Note di bawah).
 
 	DO No. = Delivery Note di baris item invoice (kosong -> nomor invoice, mis. invoice yang
 	langsung update stock). Tanggal, Vehicle No., & Delivered To dari Delivery Note pertama. Serial No diambil
@@ -627,9 +633,28 @@ def get_invoice_delivery_order(doc):
 	"""
 	import frappe
 
+	from vic_addon.vic.item_replacement import get_print_items
 	from vic_addon.vic.serial_no import get_serial_nos
 
 	items = get_printed_items(doc)
+
+	# dicetak dari Delivery Note-nya langsung (print format Delivery Order (Asli)): DO No. & isian
+	# pengirimannya dari DN itu sendiri
+	if doc.doctype == "Delivery Note":
+		rows = get_print_items(doc, items)
+		serials = {item.name: get_serial_nos(item) for item in items}
+		for row in rows:
+			if row.get("replaced_items"):
+				serials[row.name] = [number for item in row.replaced_items for number in serials[item.name]]
+		return frappe._dict(
+			rows=rows,
+			do_no=get_print_name(doc),
+			date=doc.get("custom_print_format_date") or doc.posting_date,
+			vehicle_no=doc.get("vehicle_no") or "",
+			delivered_to=doc.get("custom_delivered_to") or "",
+			serials=serials,
+		)
+
 	delivery_notes = sorted({item.delivery_note for item in doc.get("items") or [] if item.get("delivery_note")})
 
 	delivery_note = frappe._dict()
@@ -647,8 +672,13 @@ def get_invoice_delivery_order(doc):
 		serials[item.name] = numbers
 
 	# key-nya `rows`, bukan `items`: di Jinja `dlv.items` kebaca method dict.items, bukan isinya
+	rows = get_print_items(doc, items)
+	for row in rows:
+		if row.get("replaced_items"):
+			serials[row.name] = [number for item in row.replaced_items for number in serials[item.name]]
+
 	return frappe._dict(
-		rows=items,
+		rows=rows,
 		do_no=", ".join(get_print_names("Delivery Note", delivery_notes)) or get_invoice_print_name(doc),
 		date=delivery_note.get("custom_print_format_date") or delivery_note.get("posting_date") or doc.posting_date,
 		vehicle_no=delivery_note.get("vehicle_no") or "",

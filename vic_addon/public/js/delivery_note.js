@@ -38,7 +38,124 @@ frappe.ui.form.on("Delivery Note", {
 	},
 });
 
-// Tarik barang dropship dari beberapa PO sekaligus (Dropship & Mixed). Dua langkah: pilih PO-nya,
+// DN Manual: surat jalan per pengiriman (cuma buat print), isinya sisa barang yang belum masuk DN
+// Manual lain - lihat vic/doctype/delivery_note_manual.
+frappe.ui.form.on("Delivery Note", {
+	refresh(frm) {
+		// DN draft juga boleh, asal udah kesimpan (nomornya dipakai buat nomor DN Manual)
+		if (frm.is_new() || frm.doc.docstatus === 2 || frm.doc.is_return) return;
+		if (!frappe.model.can_create("Delivery Note Manual")) return;
+
+		frm.add_custom_button(__("Delivery Note Manual"), () => select_delivery_note_manual_items(frm), __("Create"));
+	},
+});
+
+// Pilih baris + qty yang dikirim di pengiriman ini (default: sisa qty semua baris). Item Replacement
+// baris yang dipilih ikut kebawa ke DN Manual, qty-nya ngikut qty yang diisi di sini.
+const DN_MANUAL = "vic_addon.vic.doctype.delivery_note_manual.delivery_note_manual";
+
+function select_delivery_note_manual_items(frm) {
+	frappe.call({
+		method: `${DN_MANUAL}.get_items_for_delivery_note_manual`,
+		args: { delivery_note: frm.doc.name },
+		freeze: true,
+		callback({ message }) {
+			const rows = message || [];
+			if (!rows.length) {
+				frappe.msgprint({
+					title: __("Nothing to Deliver"),
+					indicator: "orange",
+					message: __("Every item in this Delivery Note is already in a Delivery Note Manual."),
+				});
+				return;
+			}
+			open_delivery_note_manual_dialog(frm, rows);
+		},
+	});
+}
+
+function open_delivery_note_manual_dialog(frm, rows) {
+	const dialog = new frappe.ui.Dialog({
+		title: __("Create Delivery Note Manual"),
+		size: "extra-large",
+		fields: [
+			{
+				fieldname: "items",
+				fieldtype: "Table",
+				label: __("Items"),
+				cannot_add_rows: true,
+				cannot_delete_rows: true,
+				in_place_edit: false,
+				data: rows,
+				fields: [
+					{ fieldtype: "Data", fieldname: "dn_detail", label: __("Row"), hidden: 1 },
+					{ fieldtype: "Int", fieldname: "idx", label: __("No."), read_only: 1, in_list_view: 1, columns: 1 },
+					{
+						fieldtype: "Link",
+						fieldname: "item_code",
+						label: __("Item"),
+						options: "Item",
+						read_only: 1,
+						in_list_view: 1,
+						columns: 2,
+					},
+					{
+						fieldtype: "Data",
+						fieldname: "replacement_name",
+						label: __("Item Replacement"),
+						read_only: 1,
+						in_list_view: 1,
+						columns: 3,
+					},
+					{ fieldtype: "Float", fieldname: "dn_qty", label: __("DN Qty"), read_only: 1, in_list_view: 1, columns: 1 },
+					{ fieldtype: "Float", fieldname: "left_qty", label: __("Left"), read_only: 1, in_list_view: 1, columns: 1 },
+					{ fieldtype: "Float", fieldname: "qty", label: __("Qty"), reqd: 1, in_list_view: 1, columns: 1 },
+					{
+						fieldtype: "Link",
+						fieldname: "uom",
+						label: __("UOM"),
+						options: "UOM",
+						read_only: 1,
+						in_list_view: 1,
+						columns: 1,
+					},
+				],
+			},
+		],
+		primary_action_label: __("Create"),
+		primary_action() {
+			const selected = dialog.fields_dict.items.grid.get_selected_children();
+			if (!selected.length) {
+				frappe.msgprint(__("Select at least one item"));
+				return;
+			}
+			const invalid = selected.filter((row) => !flt(row.qty) || flt(row.qty) > flt(row.left_qty));
+			if (invalid.length) {
+				frappe.msgprint({
+					title: __("Check the Qty"),
+					indicator: "orange",
+					message: __("Qty must be more than 0 and not more than what is left: {0}", [
+						invalid.map((row) => `#${row.idx} ${row.item_code}`).join(", "),
+					]),
+				});
+				return;
+			}
+
+			dialog.hide();
+			frappe.model.open_mapped_doc({
+				method: `${DN_MANUAL}.make_delivery_note_manual`,
+				frm: frm,
+				args: { items: selected.map((row) => ({ dn_detail: row.dn_detail, qty: row.qty })) },
+			});
+		},
+	});
+
+	dialog.show();
+	// semua baris dicentang duluan, tinggal user yang ngurangin
+	dialog.wrapper.find(".grid-heading-row .grid-row-check").click();
+}
+
+// Tarik barang dari beberapa PO sekaligus (semua tipe, keluarnya dari gudang dropship). Dua langkah: pilih PO-nya,
 // terus pilih baris + qty yang dikirim. Barisnya ditambahin ke DN yang lagi dibuka - dirakit di
 // server (`build_delivery_note` di vic/dropship.py) lewat Sales Order masing-masing.
 frappe.ui.form.on("Delivery Note", {
@@ -55,7 +172,7 @@ frappe.ui.form.on("Delivery Note", {
 
 function select_dropship_purchase_orders(frm) {
 	const dialog = new frappe.ui.Dialog({
-		title: __("Select Purchase Orders (Dropship / Mixed)"),
+		title: __("Select Purchase Orders"),
 		fields: [
 			{
 				fieldtype: "MultiSelectList",
@@ -72,7 +189,7 @@ function select_dropship_purchase_orders(frm) {
 			{
 				fieldtype: "HTML",
 				options: `<p class="text-muted small">${__(
-					"Only submitted Purchase Orders with Dropship or Mixed items that are not fully delivered yet{0}.",
+					"Only submitted Purchase Orders with items that are not fully delivered yet{0}.",
 					[frm.doc.customer ? __(" for {0}", [frappe.utils.escape_html(frm.doc.customer)]) : ""]
 				)}</p>`,
 			},
@@ -89,7 +206,7 @@ function select_dropship_purchase_orders(frm) {
 						frappe.msgprint({
 							title: __("Nothing to Deliver"),
 							indicator: "orange",
-							message: __("Every Dropship / Mixed item in these Purchase Orders is already delivered."),
+							message: __("Every item in these Purchase Orders is already delivered."),
 						});
 						return;
 					}

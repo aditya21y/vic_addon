@@ -164,6 +164,11 @@ def make_receipt_return(delivery_note, receipt, allocations):
 	doc.items = items
 	doc.set(LINK_FIELD, delivery_note.name)
 	doc.insert(ignore_permissions=True)
+
+	# dimuat ulang sebelum submit: ERPNext masang aturan update Returned Qty (PR & PO asal) di
+	# `__init__` kalau `is_return` udah nyala, dan dokumen hasil `make_return_doc` kelewat dari situ
+	doc = frappe.get_doc("Purchase Receipt", doc.name)
+	doc.flags.ignore_permissions = True
 	doc.submit()
 
 	return doc.name

@@ -133,6 +133,9 @@ doctype_js["Sales Order"].append("public/js/sales_order.js")
 doctype_js["Purchase Order"].append("public/js/purchase_order.js")
 # Delivered To keisi dari Shipping Address, bisa diedit (sama kayak PO)
 doctype_js.setdefault("Delivery Note", []).append("public/js/delivery_note.js")
+# Item Replacement: nomor baris item -> keterangannya keisi, pilih item pengganti buat print
+for doctype in ("Sales Order", "Delivery Note", "Sales Invoice", "Delivery Note Manual"):
+	doctype_js.setdefault(doctype, []).append("public/js/item_replacement.js")
 # deposit ke supplier: tombol Pay Deposit & Return Deposit di PO, akun deposit di Payment Entry
 doctype_js["Purchase Order"].append("public/js/vendor_deposit.js")
 doctype_js["Payment Entry"].append("public/js/vendor_deposit.js")
@@ -213,6 +216,8 @@ jinja = {
 		"vic_addon.vic.print_utils.get_sales_invoice_print",
 		# Barang Tambahan gak dicetak di print format Sales Invoice; DO yang dicetak dari invoice
 		"vic_addon.vic.print_utils.get_printed_items",
+		# item yang dicetak, udah diganti Item Replacement-nya (vic/item_replacement.py)
+		"vic_addon.vic.item_replacement.get_print_items",
 		"vic_addon.vic.print_utils.get_invoice_delivery_order",
 		# term pembayaran > 20 karakter pindah ke Note di akhir tabel item
 		"vic_addon.vic.print_utils.split_payment_terms",
@@ -342,6 +347,10 @@ doc_events["Purchase Receipt"]["validate"].append("vic_addon.vic.serial_no.set_s
 
 # garansi mulai jalan pas barang dikirim, tanggalnya diturunin ke tiap Serial No
 doc_events["Delivery Note"]["validate"].append("vic_addon.vic.serial_no.set_warranty_dates")
+# baris yang udah masuk DN Manual gak bisa dihapus / dikurangin selama DN-nya masih draft
+doc_events["Delivery Note"]["validate"].append(
+	"vic_addon.vic.doctype.delivery_note_manual.delivery_note_manual.validate_delivery_note"
+)
 doc_events["Delivery Note"]["on_submit"] = [
 	"vic_addon.vic.serial_no.update_serial_no_warranty",
 	# retur DN dropship -> retur PR (+ retur PI kalau udah ditagih), tanpa Payment Entry
@@ -448,6 +457,17 @@ for doctype in ITEM_HEADER_DOCTYPES:
 		events["validate"] = [events["validate"]]
 
 	events.setdefault("validate", []).append("vic_addon.vic.item_header.set_item_headers")
+
+# Item Replacement (item pengganti buat print): dipasang sesudah set_item_headers, Header 1 & 2-nya
+# diambil dari baris item. Di DN & SI tabelnya diisi dari Sales Order waktu dokumennya dibikin
+for doctype in ("Sales Order", "Delivery Note", "Sales Invoice"):
+	events = doc_events[doctype]
+	for event in ("validate", "before_update_after_submit"):
+		if isinstance(events.get(event), str):
+			events[event] = [events[event]]
+		events.setdefault(event, []).append("vic_addon.vic.item_replacement.validate_item_replacements")
+for doctype in ("Delivery Note", "Sales Invoice"):
+	doc_events[doctype]["after_mapping"] = "vic_addon.vic.item_replacement.set_replacements_after_mapping"
 
 # Loan Memo: statusnya jalan sendiri ngikutin Stock Entry & Sales Order turunannya
 for doctype, handler in (
@@ -646,9 +666,15 @@ override_doctype_class = {
 # PO dropship: Delivery Note-nya ikut nongol di tab Connections
 override_doctype_dashboards = {
 	"Purchase Order": "vic_addon.vic.purchase_order.get_dashboard_data",
+	# DN Manual (print per pengiriman) nongol di Connections Delivery Note
+	"Delivery Note": "vic_addon.vic.doctype.delivery_note_manual.delivery_note_manual.get_delivery_note_dashboard",
 }
 
 override_whitelisted_methods = {
+	# DN dari Sales Order & PR dari Purchase Order: barangnya lewat gudang sendiri (Gudang Utama), gudang
+	# dropship di baris SO/PO gak ikut kebawa. DN dropship dibikin dari PO (vic/dropship.py)
+	"erpnext.selling.doctype.sales_order.sales_order.make_delivery_note": "vic_addon.vic.dropship.make_delivery_note_from_sales_order",
+	"erpnext.buying.doctype.purchase_order.purchase_order.make_purchase_receipt": "vic_addon.vic.dropship.make_purchase_receipt_from_purchase_order",
 	# Update Items di Sales Order submitted: cuma boleh nambah baris, baris lama gak boleh diubah/dihapus
 	"erpnext.controllers.accounts_controller.update_child_qty_rate": "vic_addon.vic.sales_order.update_child_qty_rate",
 	# tombol Create Payment Entry di DP Invoice, biar tabel pajak DP langsung keisi di form

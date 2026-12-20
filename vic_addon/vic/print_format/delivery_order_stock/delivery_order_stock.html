@@ -162,7 +162,7 @@ doc.customer_address) else None -%}
 		</thead>
 		<tbody>
 			{%- set ns = namespace(no = 0) %}
-			{%- for item in doc.items if frappe.db.get_value("Item", item.item_code, "is_stock_item") %}
+			{%- for item in get_print_items(doc, stock_only=True) %}
 			{%- set ns.no = ns.no + 1 %}
 			{%- set size = frappe.db.get_value("Item", item.item_code, "custom_size") %}
 			{%- set serials = get_row_serial_nos(item) %}
